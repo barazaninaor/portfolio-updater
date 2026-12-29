@@ -58,6 +58,8 @@ button.primary { background:var(--accent); border-color:var(--accent-line); colo
 .note { color:var(--muted); font-size:14px; margin:0 0 12px; }
 .msg { min-height:24px; margin:12px 0 0; font-weight:600; white-space:pre-line; }
 .warn { color:var(--warn); }
+#gate { max-width:360px; margin-inline:auto; }
+#gate input { flex:1; min-width:0; padding:8px 10px; font:inherit; color:inherit; background:var(--field); border:1px solid var(--field-line); border-radius:min(var(--radius),6px); }
 #menu { display:flex; flex-wrap:wrap; gap:6px; }
 #menu button { padding:4px 10px; font-size:14px; }
 

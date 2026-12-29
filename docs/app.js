@@ -540,6 +540,20 @@ function drawHeader() {
 }
 drawHeader();
 
+function openGate(inside) { $("gate").hidden = inside; $("inside").hidden = !inside; if (!inside) $("gate-code").focus(); }
+$("gate").addEventListener("submit", async e => {
+  e.preventDefault();
+  const [send] = $("gate").getElementsByTagName("button");
+  send.disabled = true;
+  $("gate-error").textContent = "";
+  const right = await Gate.enter($("gate-code").value).catch(() => false);
+  send.disabled = false;
+  $("gate-code").value = "";
+  openGate(right);
+  if (!right) $("gate-error").textContent = "הקוד שגוי.";
+});
+openGate(Gate.passed());
+
 function summarize() {
   const saved = batch.filter(row => row.state === "saved").length;
   const left = [["בטיפול", "working"], ["ממתינים", "waiting"]].map(([name, state]) => [name, batch.filter(row => row.state === state).length]).filter(([, count]) => count);

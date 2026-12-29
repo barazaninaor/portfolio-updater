@@ -108,6 +108,8 @@ const send = rows => browser.message({ type: "fill", rows }, 1);
 const ends = async (...rows) => { await until(() => rows.every(r => { const m = browser.row(r.id); return m && !["working", "waiting"].includes(m.state); }), 120000, "סיום השורות " + JSON.stringify(rows.map(r => browser.row(r.id)))); return rows.map(r => browser.row(r.id)); };
 const filled = name => system.portfolios.find(p => p.portfolioName === name)?.form;
 async function site() {
+  const [, hash] = (await (await fetch("../docs/gate.js")).text()).match(/HASH = "(\w+)"/);
+  localStorage.setItem("fibonacci-updater-access", hash);
   const frame = await browser.frame("../docs/index.html"), w = frame.contentWindow;
   Object.assign(w, { confirm: text => { w.asked.push(text); return w.answer; }, asked: [], answer: true });
   const listeners = event();
@@ -258,6 +260,12 @@ const tests = {
     const w = await site(); w.fillTable([{ "לקוח": BASE["לקוח"], "שם התיק": "א", "תאריך פתיחה": "2026-01-01", "העתקה מתיק": "1000", from: "1000" }]); w.eval('for (const l of ["סחיר", "פעיל", "תשואה", "הוסף תיק לדוח"]) setColumn({ label: l }, false); fillFrom(rows[0], { "תשואה": false })');
     equal(w.eval("collect()").result[0].values.filter(v => v.kind === "check").map(v => [v.label, v.value]), [["פעיל", true], ["תשואה", true], ["הוסף תיק לדוח", true]]);
     w.eval('setColumn({ label: "סחיר" }, true); rows = [emptyRow(), { ...rows[0], filled: undefined }]; fillFrom(rows[1], { "סחיר": true })'); equal(w.eval('rows.map(r => r["סחיר"])'), [false, true], "סחיר: ריק בתיק חדש, ובהעתקה כמו במקור");
+  },
+  async "קוד כניסה: בלי קוד נכון האתר מוסתר"() {
+    localStorage.removeItem("fibonacci-updater-access"); const d = (await browser.frame("../docs/index.html")).contentDocument, hidden = () => [d.getElementById("gate").hidden, d.getElementById("inside").hidden];
+    equal(hidden(), [false, true]); d.getElementById("gate-code").value = "wrong"; d.querySelector("#gate button").click();
+    await until(() => d.getElementById("gate-error").textContent, 20000); equal(hidden(), [false, true]);
+    await site(); const again = (await browser.frame("../docs/index.html")).contentDocument; equal([again.getElementById("gate").hidden, again.getElementById("inside").hidden], [true, false]);
   },
   async "אקסל: תבנית קודמת ממשיכה להיטען"() {
     const w = await site(), head = FIELDS.filter(f => !f.extra).map(f => f.label + (f.required ? " *" : "")), line = { ...BASE, "שם התיק": "מאקסל", "חשבון בנק": "00123", "השקעה ראשונית": "1500.5" };
