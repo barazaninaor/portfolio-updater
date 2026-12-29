@@ -3,13 +3,23 @@
 // The extension, when installed, takes the rows and fills them in the system.
 const TAG = "fibonacci-updater";
 const $ = id => document.getElementById(id);
-const added = new Set(); // labels of the optional columns now shown
+// The columns now shown, by label. The choice is remembered in the browser, the values never are.
+const COLUMNS = "fibonacci-updater-columns";
+const shownLabels = new Set(FIELDS.filter(f => !f.extra).map(f => f.label));
+try {
+  const saved = JSON.parse(localStorage.getItem(COLUMNS));
+  if (Array.isArray(saved)) { shownLabels.clear(); saved.forEach(label => shownLabels.add(label)); }
+} catch { /* the usual columns */ }
+function setColumn(field, on) {
+  if (on) shownLabels.add(field.label); else shownLabels.delete(field.label);
+  try { localStorage.setItem(COLUMNS, JSON.stringify([...shownLabels])); } catch { /* lasts until the page is closed */ }
+}
 let rows = [];
 let lists = {}; // label -> the values the system offers, once the extension has read them
 let extension = false;
 let batch = []; // the rows of the last sending
 
-const columns = () => FIELDS.filter(f => !f.extra || added.has(f.label));
+const columns = () => FIELDS.filter(f => f.required || shownLabels.has(f.label));
 const emptyRow = () => ({ id: crypto.randomUUID(), ...Object.fromEntries(FIELDS.map(f => [f.label, f.kind === "check" ? Boolean(f.on) : ""])) });
 // row.state: undefined (not sent), "working", "saved", or "check" (stopped midway, so it may already exist in the system).
 // Only rows without a state are sent, so no portfolio is created twice.
@@ -72,11 +82,11 @@ function draw() {
     const th = document.createElement("th");
     th.scope = "col";
     th.append(field.label + (field.required ? " *" : ""));
-    if (field.extra) th.append(button("×", "הסרת העמודה " + field.label, () => {
+    if (!field.required) th.append(button("−", "הסרת העמודה " + field.label, () => {
       const start = emptyRow()[field.label];
       if (rows.some(row => row[field.label] !== start) && !confirm(`להסיר את "${field.label}" ואת מה שמולא בה?`)) return;
       for (const row of rows) row[field.label] = start;
-      added.delete(field.label);
+      setColumn(field, false);
       draw();
     }));
     head.append(th);
@@ -100,11 +110,11 @@ function draw() {
     tr.append(num, resultCell(row, r), ...shown.map((field, c) => cell(row, r, field, c)));
     return tr;
   }));
-  const left = FIELDS.filter(f => f.extra && !added.has(f.label));
+  const left = FIELDS.filter(f => !f.required && !shownLabels.has(f.label));
   $("menu").replaceChildren(...left.map(field => {
     const add = Object.assign(document.createElement("button"), { type: "button", textContent: "+ " + field.label });
     add.addEventListener("click", () => {
-      added.add(field.label);
+      setColumn(field, true);
       draw();
       document.querySelector(`[data-at="0,${columns().indexOf(field)}"]`)?.focus();
     });
@@ -156,7 +166,7 @@ function paste(e, r, c) {
   let targets = columns().slice(c);
   if (header) {
     targets = table.shift().map(known);
-    for (const f of targets) if (f?.extra) added.add(f.label);
+    for (const f of targets) if (f) setColumn(f, true);
   }
   const bad = [];
   let extra = false;
