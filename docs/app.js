@@ -312,9 +312,10 @@ function put(table, r, targets) {
 const plain = s => s.replace(/[*"״]/g, "").trim();
 const known = name => FIELDS.find(f => plain(f.label) === plain(name));
 
-// An empty Excel file with the columns now shown, and the system's lists to choose from
+// An empty Excel file with the columns now shown, and the system's lists to choose from.
+// Without the portfolio to copy: Excel cannot fill in its details, so that is done only in the table here.
 function template() {
-  const shown = columns();
+  const shown = columns().filter(f => f.kind !== "source");
   return Xlsx.make("תיקים חדשים", shown.map(f => f.label + (f.required ? " *" : "")), [], shown.map(f => ({
     kind: f.kind === "date" ? "date" : f.number ? "number" : "text",
     options: f.kind === "check" ? ["כן", "לא"] : lists[f.label],
