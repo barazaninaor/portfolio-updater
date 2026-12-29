@@ -8,11 +8,13 @@
     if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "site") return;
     if (e.data.type === "hello") {
       post({ type: "ready", version: chrome.runtime.getManifest().version, manage: true, reload: true });
-      const { systemLists: lists } = await chrome.storage.local.get("systemLists");
+      chrome.runtime.sendMessage({ type: "drop" }).catch(() => {}); // the page was just loaded, and does not know rows that still wait
+      const { systemLists: lists, systemFull: full = [], systemTwice: twice = {} } = await chrome.storage.local.get(["systemLists", "systemFull", "systemTwice"]);
       chrome.storage.local.remove("lists"); // versions before 0.3.1 mixed up some of the lists
-      if (lists) post({ type: "lists", lists, stored: true });
+      if (lists) post({ type: "lists", lists, full, twice, stored: true });
     }
     if (["manage", "reload"].includes(e.data.type)) chrome.runtime.sendMessage({ type: e.data.type }).catch(() => {});
+    if (e.data.type === "drop") chrome.runtime.sendMessage({ type: "drop", ids: e.data.ids }).catch(() => {});
     if (e.data.type === "source") {
       const { id, code } = e.data;
       let answer;
@@ -22,7 +24,7 @@
     }
     if (!["fill", "lists"].includes(e.data.type)) return;
     let error;
-    try { error = await chrome.runtime.sendMessage({ type: e.data.type, rows: e.data.rows, fields: e.data.fields }); }
+    try { error = await chrome.runtime.sendMessage({ type: e.data.type, rows: e.data.rows }); }
     catch { error = "התוסף עודכן. צריך לרענן את הדף."; }
     if (!error) return;
     for (const { id } of e.data.rows ?? []) post({ type: "row", id, state: null });

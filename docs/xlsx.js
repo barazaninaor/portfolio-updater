@@ -1,7 +1,7 @@
 "use strict";
 // Makes and reads small Excel files in the browser, so nothing is sent anywhere.
 // Xlsx.make(name, head, lines, columns): a cell is text, a number, or { date: "yyyy-mm-dd" }. Returns a Blob.
-//   columns, for a file to be filled in: [{ kind: "text" | "date" | "number" | "code" (digits only), options: [the only values allowed], note: shown when a cell is chosen }]
+//   columns, for a file to be filled in: [{ kind: "text" | "date" | "number" | "code" (digits only), options: [the only values allowed], open: true (other values too, after a warning), note: shown when a cell is chosen }]
 // Xlsx.read(file): the first sheet, as rows of text. A date is the number Excel keeps, see Xlsx.day.
 const Xlsx = (() => {
   const bytes = text => new TextEncoder().encode(text);
@@ -61,7 +61,7 @@ const Xlsx = (() => {
     const checks = columns.map((c, at) => {
       const [type, from, to, error] = rule(c, at) ?? [];
       if (!type && !c.note) return "";
-      return `<dataValidation ${type ?? ""} allowBlank="1"${c.note ? ` showInputMessage="1" promptTitle="${safe(head[at])}" prompt="${safe(c.note)}"` : ""}${type ? ` showErrorMessage="1" errorStyle="stop" errorTitle="ערך לא מתאים" error="${safe(error)}"` : ""} sqref="${column(at)}2:${column(at)}1000">${from ? `<formula1>${safe(from)}</formula1>` : ""}${to ? `<formula2>${to}</formula2>` : ""}</dataValidation>`;
+      return `<dataValidation ${type ?? ""} allowBlank="1"${c.note ? ` showInputMessage="1" promptTitle="${safe(head[at])}" prompt="${safe(c.note)}"` : ""}${type ? ` showErrorMessage="1" errorStyle="${c.open && c.options?.length ? "warning" : "stop"}" errorTitle="ערך לא מתאים" error="${safe(error)}"` : ""} sqref="${column(at)}2:${column(at)}1000">${from ? `<formula1>${safe(from)}</formula1>` : ""}${to ? `<formula2>${to}</formula2>` : ""}</dataValidation>`;
     }).filter(Boolean);
     const deepest = Math.max(0, ...offered.map(c => c.options.length));
     const listLines = [offered.map(c => head[c.at]), ...Array.from({ length: deepest }, (_, r) => offered.map(c => c.options[r] ?? ""))];

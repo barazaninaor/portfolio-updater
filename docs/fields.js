@@ -23,7 +23,7 @@ const FIELDS = [
   { label: "מזהה לקוח מקור", kind: "text" },
   { label: "הערות", kind: "long" },
   { label: "הערות פנימיות", kind: "long" },
-  { label: "סחיר", kind: "check", on: true, fresh: true },
+  { label: "סחיר", kind: "check" },
 
   { label: "התחייבות", kind: "text", number: true, extra: true },
   { label: "תאריך סגירה", kind: "date", extra: true },
@@ -45,7 +45,7 @@ const FIELDS = [
   { label: "פעיל", kind: "check", extra: true, on: true, fresh: true },
   { label: "פורטפוליו סינטטי", kind: "check", extra: true },
   { label: "תיק אחוזוני", kind: "check", extra: true },
-  { label: "תשואה", kind: "check", extra: true, on: true },
+  { label: "תשואה", kind: "check", extra: true, on: true, fresh: true },
   { label: "190", kind: "check", extra: true },
   { label: "עמלות לקבל", kind: "check", extra: true },
   { label: "חלוקות", kind: "check", extra: true },

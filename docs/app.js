@@ -20,15 +20,21 @@ try {
 } catch { /* nothing is saved */ }
 let rows = [];
 let lists = {}; // label -> the values the system offers, once the extension has read them
+let full = new Set(); // the lists that surely hold every value. In the others a missing value is only a warning.
+let twice = {}; // label -> names that two different values in the system share
 let extension = false;
 let batch = []; // the rows of the last sending
 const made = new Map(); // the portfolios made since the page was opened, for the Excel report
 
 const columns = () => FIELDS.filter(f => f.required || shownLabels.has(f.label));
 const emptyRow = () => ({ id: crypto.randomUUID(), ...Object.fromEntries(FIELDS.map(f => [f.label, f.kind === "check" ? Boolean(f.on) : ""])) });
-// row.state: undefined (not sent), "working", "saved", or "check" (stopped midway, so it may already exist in the system).
+// row.state: undefined (not sent), "waiting" (for a free tab), "working", "saved", "unsaved" (surely not saved),
+// "exists" (not made, because the client already has a portfolio with this name), or "check" (it may exist in the system).
 // Only rows without a state are sent, so no portfolio is created twice.
-const NAMES = { working: "בטיפול…", saved: "נשמר", check: "לבדיקה" };
+const NAMES = { waiting: "ממתין", working: "בטיפול…", saved: "נשמר", unsaved: "לא נשמר", exists: "כבר קיים", check: "לבדיקה" };
+const busy = row => row.state === "waiting" || row.state === "working";
+// What "create anyway" was approved for. Another name or client has to be checked again.
+const identity = row => row["לקוח"].trim() + "\n" + row["שם התיק"].trim();
 const used = row => FIELDS.some(f => f.kind !== "check" && row[f.label].trim());
 
 function button(text, title, onClick) {
@@ -78,10 +84,17 @@ function resultCell(row, r) {
   if (!row.state) return td;
   td.append(row.number ? `${NAMES[row.state]}: ${row.number}` : NAMES[row.state]);
   if (row.text) td.title = row.text;
-  if (row.state !== "saved") td.append(button("↻", `שליחה חוזרת של שורה ${r + 1}`, () => {
-    if (!confirm("אם התיק כבר נוצר במערכת, שליחה חוזרת תיצור תיק כפול. לשלוח שוב?")) return;
-    delete row.state; delete row.text;
+  if (row.state === "saved" || busy(row)) return td;
+  const exists = row.state === "exists";
+  td.append(button("↻", exists ? `ליצור בכל זאת את שורה ${r + 1}` : `שליחה חוזרת של שורה ${r + 1}`, () => {
+    if (row.state === "check" && !confirm("אם התיק כבר נוצר במערכת, שליחה חוזרת תיצור תיק כפול. לשלוח שוב?")) return;
+    if (exists) {
+      if (!confirm(`ללקוח כבר יש תיק בשם הזה: ${row.number}. ליצור בכל זאת תיק נוסף?`)) return;
+      row.force = identity(row);
+    }
+    delete row.state; delete row.text; delete row.number;
     draw();
+    say(`שורה ${r + 1} חזרה לטבלה${exists ? ", והיא תיווצר גם אם יש תיק בשם הזה" : ""}. אפשר לתקן ואז ללחוץ "יצירה במערכת".`);
   }));
   return td;
 }
@@ -114,12 +127,13 @@ function draw() {
     num.append(
       copyTo,
       button("⧉", `שכפול שורה ${r + 1}`, () => { 
-        const { state, number, text, ...copy } = row;
+        const { state, number, text, force, ...copy } = row;
         rows.splice(r + 1, 0, { ...copy, id: crypto.randomUUID() });
         draw();
       }),
       button("×", `מחיקת שורה ${r + 1}`, () => {
         if (used(row) && !confirm(`למחוק את שורה ${r + 1}?`)) return;
+        if (row.state === "waiting") post({ type: "drop", ids: [row.id] });
         rows.splice(r, 1);
         if (!rows.length) rows.push(emptyRow());
         draw();
@@ -205,7 +219,7 @@ $("copy-to").addEventListener("submit", e => {
     if (field.kind === "source") for (const n of targets) askSource(rows[n - 1], true);
     return say(`"${field.label}" הועתק משורה ${at} לשורות ${targets.join(", ")}.`);
   }
-  const { state, number, text, id, ...details } = from;
+  const { state, number, text, force, id, ...details } = from;
   for (const n of targets) rows[n - 1] = { ...emptyRow(), ...details };
   $("copy-to").close();
   draw();
@@ -323,7 +337,8 @@ function template() {
   const shown = columns();
   return Xlsx.make("תיקים חדשים", shown.map(f => f.label + (f.required ? " *" : "")), waiting().map(row => shown.map(f => excelValue(row, f))), shown.map(f => ({
     kind: f.kind === "source" ? "code" : f.kind === "date" ? "date" : f.number ? "number" : "text",
-    options: f.kind === "check" ? ["כן", "לא"] : lists[f.label],
+    options: f.kind === "check" ? ["כן", "לא"] : f.label === "מטבע" ? lists[f.label]?.flatMap(name => [name, name.split(" - ")[0]]) : lists[f.label],
+    open: f.kind === "list" && !full.has(f.label), // a value that is missing from a partial list is not refused
     note: f.kind === "source" ? "מספר שנכתב כאן באקסל לא ממלא את פרטי התיק. כדי לראות אותם באקסל, ממלאים קודם \"העתקה מתיק\" באתר ומורידים את התבנית מחדש. בטעינה לאתר הפרטים החסרים מתמלאים." : "",
   })));
 }
@@ -396,10 +411,22 @@ $("excel-file").addEventListener("change", async e => {
   e.target.value = ""; // so the same file can be chosen again after a change
 });
 
-const same = text => text.replace(/["'״׳“”’]/g, "").replace(/\s+/g, " ").trim().toLowerCase(); // as in fill.js
+const same = text => text.replace(/[\u200e\u200f\u202a-\u202e*]/g, "").replace(/["'״׳“”’]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+// The names in the list that fit the value: the very same characters, and only when there are none, a looser comparison.
+// The same function is in the extension's fill.js.
+function match(names, value, label) {
+  const loose = same(value), tries = [
+    name => name.trim() === value.trim(),
+    name => same(name) === loose,
+    name => same(name).replace(/ ?\([^()]*\)$/, "") === loose, // the system shows "name (number)"
+    name => label === "מטבע" && same(name).startsWith(loose + " - "), // "ILS" for "ILS - Israeli New Shekel"
+  ];
+  for (const fits of tries) { const found = names.filter(fits); if (found.length) return found; }
+  return [];
+}
 
 function collect() {
-  const result = [], errors = [];
+  const result = [], errors = [], doubts = [];
   let first = null;
   rows.forEach((row, r) => {
     if (!used(row) || row.state) return;
@@ -414,11 +441,13 @@ function collect() {
       else if (field.number && value && !/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(value)) error = "צריך להיות מספר";
       else if (field.kind === "source" && value && !/^\d+$/.test(value)) error = "צריך להיות מספר תיק";
       else if (field.kind === "list" && value && lists[field.label] && value !== row.filled?.[field.label]) {
-        // The system shows "name (number)". The name alone is enough when only one has it.
-        const exact = lists[field.label].filter(v => same(v) === same(value));
-        const found = exact.length ? exact : lists[field.label].filter(v => same(v).replace(/ ?\([^()]*\)$/, "") === same(value));
-        if (found.length === 1) value = found[0];
-        else error = found.length ? `יש כמה בשם "${value}", צריך לבחור מהרשימה כולל המספר` : `"${value}" לא קיים ברשימה`;
+        const found = match(lists[field.label], value, field.label);
+        if (found.length > 1) error = `יש כמה ערכים שמתאימים ל"${value}", צריך לבחור מהרשימה בדיוק: ${found.slice(0, 4).join(", ")}`;
+        else if (found.length) {
+          value = found[0];
+          if (twice[field.label]?.includes(value)) error = `"${value}" מופיע במערכת כמה פעמים באותו שם בדיוק, ואי אפשר לדעת באיזה לבחור`;
+        } else if (full.has(field.label)) error = `"${value}" לא קיים ברשימה`;
+        else doubts.push(`שורה ${r + 1}, ${field.label}: "${value}"`); // the extension chooses only a value that fits, or does not save
       }
       input.toggleAttribute("aria-invalid", false);
       if (error) {
@@ -431,17 +460,17 @@ function collect() {
       if ((value || row.filled?.[field.label]) && field.kind !== "source") values.push({ ...field, value });
     });
     for (const field of FIELDS) if (field.fresh && !columns().includes(field)) values.push({ ...field, value: true });
-    result.push({ id: row.id, row: r + 1, source, values });
+    result.push({ id: row.id, row: r + 1, source, values, force: row.force === identity(row) });
   });
   first?.focus();
-  return { result, errors };
+  return { result, errors, doubts };
 }
 
 function say(text, bad = false) { $("status").textContent = text; $("status").className = bad ? "msg warn" : "msg"; }
 const post = message => window.postMessage({ tag: TAG, from: "site", ...message }, location.origin === "null" ? "*" : location.origin);
 
 $("fill").addEventListener("click", () => {
-  const { result, errors } = collect();
+  const { result, errors, doubts } = collect();
   if (errors.length) {
     const more = errors.length > 8 ? `\nועוד ${errors.length - 8}.` : "";
     return say(errors.slice(0, 8).join("\n") + more, true);
@@ -449,12 +478,13 @@ $("fill").addEventListener("click", () => {
   if (!result.length) return say("אין שורות חדשות לשליחה.", true);
   const ready = result.length === 1 ? "תיק אחד מוכן" : `${result.length} תיקים מוכנים`;
   if (!extension) return say(`${ready}. היצירה במערכת דורשת את התוסף, והוא לא מותקן בדפדפן הזה.`, true);
-  if (!confirm(result.length === 1 ? "ליצור ולשמור תיק אחד במערכת?" : `ליצור ולשמור ${result.length} תיקים במערכת?`)) return;
-  say("פותחים לשונית לכל תיק…");
+  const doubt = doubts.length ? `\n\nשימו לב: הערכים האלה לא נמצאו ברשימות שנטענו, ולא בטוח שהרשימות מלאות. אם ערך לא קיים במערכת, התיק שלו לא יישמר.\n${doubts.slice(0, 8).join("\n")}${doubts.length > 8 ? `\nועוד ${doubts.length - 8}.` : ""}` : "";
+  if (!confirm((result.length === 1 ? "ליצור ולשמור תיק אחד במערכת?" : `ליצור ולשמור ${result.length} תיקים במערכת?`) + doubt)) return;
+  say(result.length === 1 ? "פותחים לשונית לתיק…" : "פותחים לשוניות, כמה במקביל. שאר השורות ממתינות לתורן. לא סוגרים את הדף עד הסוף.");
   // Taken at once, so a second click cannot send them again
   batch = result.map(({ id }) => rows.find(row => row.id === id));
   for (const row of batch) {
-    row.state = "working"; delete row.text;
+    row.state = "waiting"; delete row.text; delete row.number;
     // The full text from the lists, such as the client with its number
     for (const v of result.find(x => x.id === row.id).values) if (v.kind === "list") row[v.label] = v.value;
   }
@@ -477,7 +507,7 @@ function showExtension(version = "0", canManage = false, canReload = false) {
   $("how-install").open = !extension;
 }
 $("reload").addEventListener("click", () => {
-  if (rows.some(row => row.state === "working")) return say("יש תיקים בטיפול. מרעננים את התוסף אחרי שהם מסתיימים.", true);
+  if (rows.some(busy)) return say("יש תיקים בטיפול. מרעננים את התוסף אחרי שהם מסתיימים.", true);
   if (rows.some(used) && !confirm("הדף ייטען מחדש והטבלה תתנקה. להמשיך?")) return;
   rows = [];
   post({ type: "reload" });
@@ -512,9 +542,20 @@ drawHeader();
 
 function summarize() {
   const saved = batch.filter(row => row.state === "saved").length;
-  const lines = [`נשמרו ${saved} מתוך ${batch.length} תיקים.`];
+  const left = [["בטיפול", "working"], ["ממתינים", "waiting"]].map(([name, state]) => [name, batch.filter(row => row.state === state).length]).filter(([, count]) => count);
+  const lines = [`נשמרו ${saved} מתוך ${batch.length} תיקים.` + left.map(([name, count]) => ` ${name}: ${count}.`).join("")];
   for (const row of batch) if (row.text && rows.includes(row)) lines.push(`שורה ${rows.indexOf(row) + 1}: ${row.text}`);
   say(lines.join("\n"), lines.length > 1);
+}
+
+// Results arrive while the user may be typing in another row
+function redraw() {
+  const { at } = document.activeElement?.dataset ?? {}, { selectionStart: from, selectionEnd: to } = document.activeElement ?? {};
+  draw();
+  const input = at && document.querySelector(`[data-at="${at}"]`);
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  if (from != null) input.setSelectionRange(from, to);
 }
 
 // Only what was really made: saved, or stopped midway with a number
@@ -542,6 +583,8 @@ window.addEventListener("message", e => {
   if (e.data.type === "ready") { extension = true; showExtension(e.data.version, e.data.manage, e.data.reload); }
   if (e.data.type === "lists") {
     lists = { ...e.data.lists };
+    full = new Set(e.data.full); // versions before 0.5.0 do not tell, and could read only a part
+    twice = e.data.twice ?? {};
     $("lists").replaceChildren(...Object.entries(lists).map(([label, values]) => {
       const list = document.createElement("datalist");
       list.id = "list-" + label;
@@ -550,7 +593,10 @@ window.addEventListener("message", e => {
     }));
     draw();
     const missing = FIELDS.filter(f => f.kind === "list" && !lists[f.label]).map(f => f.label);
-    if (!e.data.stored) say(`נטענו ${lists["לקוח"]?.length ?? 0} לקוחות.` + (missing.length ? `\nלא נטענו: ${missing.join(", ")}.` : ""), !lists["לקוח"]);
+    const partial = Object.keys(lists).filter(label => !full.has(label));
+    if (!e.data.stored) say([`נטענו: ${Object.entries(lists).map(([label, values]) => `${label} ${values.length}`).join(", ")}.`, ...(e.data.notes ?? []),
+      missing.length ? `לא נטענו: ${missing.join(", ")}.` : "", partial.length ? `לא בטוח שהרשימות האלה מלאות: ${partial.join(", ")}. ערך שחסר בהן יקבל אזהרה בלבד.` : ""].filter(Boolean).join("\n"),
+    Boolean(!lists["לקוח"] || missing.length || partial.length || e.data.notes?.length));
   }
   if (e.data.type === "source") {
     const row = rows.find(x => x.id === e.data.id);
@@ -567,7 +613,7 @@ window.addEventListener("message", e => {
     row.number = e.data.number;
     row.text = e.data.text;
     remember(row);
-    draw();
+    redraw();
     summarize();
   }
 });
@@ -583,6 +629,8 @@ $("add").addEventListener("click", () => more(1));
 $("add5").addEventListener("click", () => more(5));
 $("clear").addEventListener("click", () => {
   if (rows.some(used) && !confirm("לנקות את כל הטבלה?")) return;
+  const waits = rows.filter(row => row.state === "waiting").map(row => row.id);
+  if (waits.length) post({ type: "drop", ids: waits });
   rows = [];
   more(3);
   say("");

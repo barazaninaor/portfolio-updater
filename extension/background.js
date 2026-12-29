@@ -4,8 +4,18 @@ const SITE = "https://naorbarazanigfo.github.io/fibonacci-updater/";
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 
 const report = (siteTab, message) => chrome.tabs.sendMessage(siteTab, message).catch(() => {});
-// Tabs still at work, by "job<tab id>". Kept in session storage because Chrome may stop this script in between.
+// Chrome may stop this script at any moment, so everything it has to remember is in session storage:
+//   "queue": [{ job, siteTab }], the rows that wait for a tab. Nothing was made for them yet.
+//   "job<tab id>": { job, siteTab, phase, pressed }, the tabs at work. phase: "opening", or "running" once fill.js has the job.
+//     pressed: fill.js is about to press save, so the portfolio may exist.
+//   "left<row id>": the tab that stayed open after its row was done, for the user to look at.
+const TABS = 4;
 const key = tabId => "job" + tabId;
+const memory = chrome.storage.session;
+const tabsAtWork = all => Object.entries(all).filter(([name]) => name.startsWith("job")).map(([name, work]) => ({ ...work, tabId: Number(name.slice(3)) }));
+// One change of the memory at a time
+let last = Promise.resolve();
+const alone = change => { const done = last.then(change); last = done.catch(error => console.warn(error)); return done; };
 
 // The system opens its forms by address: no number for a new portfolio, a number to edit one
 async function address(form, code) {
@@ -27,38 +37,190 @@ async function loaded(tabId, code) {
   throw new Error("The system did not load");
 }
 
-// job: { row } to create a portfolio, { row, code } to edit the copy made for it, { fields } to read the lists
-async function start(tabId, job, siteTab) {
-  const { row, code } = job;
-  await chrome.storage.session.set({ [key(tabId)]: { id: row?.id, code, siteTab } });
+const starting = new Set(); // tabs that this run of the script is opening now
+// job: { row } to create a portfolio, { row, code } to edit the copy made for it
+async function begin(tabId, { job, siteTab }) {
+  if (starting.has(tabId)) return;
+  starting.add(tabId);
+  const { code } = job;
   try {
+    if (code && new URL((await chrome.tabs.get(tabId)).url).searchParams.get("dialogItemId") !== String(code)) await chrome.tabs.update(tabId, { url: await address(true, code) });
     await loaded(tabId, code);
     const target = { tabId };
     await chrome.scripting.executeScript({ target, files: ["fill.js"] });
-    await chrome.scripting.executeScript({ target, func: (j, s) => { startJob(j, s); }, args: [job, siteTab] });
+    await chrome.scripting.executeScript({ target, func: (j, s) => { startJob(j, s); }, args: [job, siteTab] }); // the page takes only one job
+    await alone(async () => {
+      const { [key(tabId)]: work } = await memory.get(key(tabId));
+      if (work) await memory.set({ [key(tabId)]: { ...work, phase: "running" } });
+    });
   } catch (error) {
     console.warn(error);
-    await chrome.storage.session.remove(key(tabId));
-    const text = code ? "התיק נוצר כהעתק, אבל לא נפתח לעריכה" : "לא הצלחנו להגיע למערכת. בדקו שאתם מחוברים.";
-    report(siteTab, row ? { type: "row", id: row.id, state: code ? "check" : null, number: code && String(code), text } : { type: "message", text, bad: true });
+    if (!await chrome.tabs.get(tabId).catch(() => null)) return lost(tabId); // the user closed it
+    await done(tabId, code ? { state: "check", number: String(code), text: "התיק נוצר כהעתק, אבל לא נפתח לעריכה" }
+      : { state: null, stop: true, text: "לא הצלחנו להגיע למערכת. בדקו שאתם מחוברים." });
+  } finally {
+    starting.delete(tabId);
   }
 }
 
-// One tab for each job, beside the site and in its window. The site stays in front. Returns an error for the user, or "".
-async function open(jobs, site) {
+// Gives waiting rows to tabs, a few at a time, beside the site and in its window. The site stays in front.
+const who = ({ row }) => ["לקוח", "שם התיק"].map(label => row.values.find(v => v.label === label)?.value.replace(/["'״׳“”’]/g, "").replace(/\s+/g, " ").trim().toLowerCase()).join("\n");
+const pump = () => alone(async () => {
+  for (;;) {
+    const all = await memory.get(null), queue = all.queue ?? [], busy = tabsAtWork(all);
+    if (queue.length || busy.length) chrome.alarms.create("queue", { periodInMinutes: 0.5 }); // wakes this script if it was stopped
+    else chrome.alarms.clear("queue");
+    if (busy.length >= TABS) return;
+    // Two rows with the same client and name go one after the other, so the second finds the portfolio of the first
+    const names = new Set(busy.map(work => who(work.job)));
+    const at = queue.findIndex(({ job }) => !names.has(who(job)));
+    if (at < 0) return;
+    const [next] = queue.splice(at, 1);
+    const site = await chrome.tabs.get(next.siteTab).catch(() => null);
+    if (!site) { await memory.set({ queue: queue.filter(x => x.siteTab !== next.siteTab) }); continue; }
+    const tab = await chrome.tabs.create({ url: await address(!next.job.row.source), windowId: site.windowId, index: site.index + 1 + busy.length, openerTabId: site.id, active: false });
+    const work = { ...next, phase: "opening" };
+    await memory.set({ queue, [key(tab.id)]: work });
+    report(next.siteTab, { type: "row", id: next.job.row.id, state: "working" });
+    begin(tab.id, work);
+  }
+});
+
+// The end of a row. With stop, the rows that wait would end the same way, so they are given back.
+async function done(tabId, { stop, ...result }) {
+  await alone(async () => {
+    const { [key(tabId)]: work, queue = [] } = await memory.get([key(tabId), "queue"]);
+    if (!work) return; // the row was already reported, or sent again
+    const { siteTab, job: { row } } = work;
+    await memory.remove(key(tabId));
+    // Nothing left to do there, or nothing was made. Only a tab that needs a look stays open.
+    if ((result.state === "saved" && result.number) || result.state === "exists" || (result.state === null && !stop)) close(tabId, siteTab);
+    else await memory.set({ ["left" + row.id]: tabId });
+    report(siteTab, { type: "row", id: row.id, ...result });
+    if (!stop) return;
+    await memory.set({ queue: queue.filter(x => x.siteTab !== siteTab) });
+    for (const { job } of queue.filter(x => x.siteTab === siteTab)) report(siteTab, { type: "row", id: job.row.id, state: null });
+  });
+  await pump();
+}
+
+// The tab was closed, or its page was replaced, before the row was done
+async function lost(tabId, how = "הלשונית נסגרה") {
+  const { [key(tabId)]: work } = await memory.get(key(tabId));
+  if (!work) return;
+  const { code } = work.job;
+  await done(tabId, code ? { state: "check", number: String(code), text: how + " לפני שההעתק עודכן, ונשארו בו פרטים מהתיק המקורי" }
+    : work.pressed ? { state: "check", text: how + " אחרי שנלחץ שמור" } : { state: "unsaved", text: how + " לפני השמירה" });
+}
+const alive = tabId => chrome.scripting.executeScript({ target: { tabId }, func: () => typeof startJob === "function" }).then(([answer]) => answer.result, () => false);
+async function check(tabId) {
+  const { [key(tabId)]: work } = await memory.get(key(tabId));
+  if (work?.phase === "running" && !starting.has(tabId) && !await alive(tabId)) {
+    const { [key(tabId)]: now } = await memory.get(key(tabId)); // it may have moved on to edit a copy meanwhile
+    if (now?.phase === "running") await lost(tabId, "הדף של המערכת נטען מחדש");
+  }
+}
+
+// After this script was stopped: goes on with the tabs that were being opened, and with the rows that wait
+async function resume() {
+  for (const work of tabsAtWork(await memory.get(null))) {
+    if (starting.has(work.tabId)) continue;
+    if (!await chrome.tabs.get(work.tabId).catch(() => null)) await lost(work.tabId);
+    else if (work.phase === "opening") begin(work.tabId, work);
+    else await check(work.tabId);
+  }
+  await pump();
+}
+chrome.alarms.onAlarm.addListener(resume);
+resume();
+
+// Returns an error for the user, or ""
+async function allowed() {
   const { url } = await chrome.storage.local.get("url");
   if (!url) { chrome.runtime.openOptionsPage(); return "קודם מגדירים את כתובת המערכת, בדף שנפתח."; }
   const { protocol, hostname } = new URL(url);
-  if (!await chrome.permissions.contains({ origins: [`${protocol}//${hostname}/*`] })) {
-    chrome.runtime.openOptionsPage();
-    return "צריך לאשר לתוסף גישה למערכת, בדף שנפתח.";
+  if (await chrome.permissions.contains({ origins: [`${protocol}//${hostname}/*`] })) return "";
+  chrome.runtime.openOptionsPage();
+  return "צריך לאשר לתוסף גישה למערכת, בדף שנפתח.";
+}
+async function add(rows, siteTab) {
+  const error = await allowed();
+  if (error) return error;
+  await alone(async () => {
+    const all = await memory.get(null), sent = new Set(rows.map(row => row.id));
+    // The old tab of a row that is sent again still holds the filled form, and could be saved by mistake
+    const old = [...rows.map(row => all["left" + row.id]), ...tabsAtWork(all).filter(work => sent.has(work.job.row.id)).map(work => work.tabId)].filter(Boolean);
+    await memory.remove([...rows.map(row => "left" + row.id), ...old.map(key)]);
+    await Promise.all(old.map(tabId => chrome.tabs.remove(tabId).catch(() => {})));
+    await memory.set({ queue: [...(all.queue ?? []).filter(x => !sent.has(x.job.row.id)), ...rows.map(row => ({ job: { row }, siteTab }))] });
+  });
+  pump();
+  return "";
+}
+// Rows that wait and are not wanted any more. Without ids: all the rows of this site tab.
+const drop = (siteTab, ids) => alone(async () => {
+  const { queue = [] } = await memory.get("queue");
+  await memory.set({ queue: queue.filter(x => x.siteTab !== siteTab || (ids && !ids.includes(x.job.row.id))) });
+});
+
+// Reading only, from the system itself and with the user's own sign-in
+async function read(path, params) {
+  const { url } = await chrome.storage.local.get("url");
+  const response = await fetch(`${new URL(url).origin}/api/${path}${params ? "?" + new URLSearchParams(params) : ""}`, { credentials: "include" });
+  if (!response.ok) throw new Error(path + " " + response.status);
+  return response.json();
+}
+async function pages(path) {
+  const rows = [];
+  for (;;) {
+    const page = await read(path, { take: 1000, skip: rows.length });
+    rows.push(...page.rows);
+    if (!page.rows.length || rows.length >= (page.total ?? Infinity) || (page.total == null && page.rows.length < 1000)) return { rows, full: page.total != null && rows.length === page.total };
   }
-  const urls = await Promise.all(jobs.map(job => address(!job.row?.source)));
-  const tabs = [];
-  for (const [i, url] of urls.entries()) {
-    tabs.push(await chrome.tabs.create({ url, windowId: site.windowId, index: site.index + 1 + i, openerTabId: site.id, active: false }));
+}
+// The system fills its dropdowns from one call that returns all of their values. Here: the type of each list in it.
+const TYPES = {
+  "יצרן": "investment institution", "קטגורית השקעה": "investment category", "מדיניות השקעה": "investment policy", "נזילות": "liquidity",
+  "מסלול השקעה": "investment track", "סוג השקעה": "investment type", "תוכנית": "program", "מיסוי": "tax track",
+};
+function dropdowns({ values, currencies }) {
+  const found = Object.fromEntries(Object.entries(TYPES).map(([label, type]) => [label, values.filter(v => v.type === type).map(v => String(v.name))]));
+  return { ...found, "מטבע": currencies.map(c => `${c.assetCode} - ${c.assetName}`) };
+}
+let names = null, readAt = 0; // the rows of one sending ask for the same lists
+async function namesOf(label) {
+  if (!names || Date.now() - readAt > 60000) { readAt = Date.now(); names = read("predefined").then(dropdowns); names.catch(() => { names = null; }); }
+  return (await names)[label] ?? null;
+}
+
+// Every list goes to the site with what is known about it. full: surely all of its values. twice: names that two different values share.
+async function readLists(siteTab) {
+  const error = await allowed();
+  if (error) return error;
+  const [clients, banks, fixed] = await Promise.all([
+    pages("group-accounts").then(({ rows, full }) => ({ full, list: rows.map(c => `${String(c.accountName).trim()} (${c.id})`) })),
+    pages("banks").then(({ rows, full }) => ({ full, list: rows.map(b => String(b.bankName)) })).catch(() => null),
+    read("predefined").then(dropdowns).catch(error => { console.warn(error); return {}; }),
+  ]);
+  const found = { "לקוח": clients, ...(banks && { "שם בנק": banks }), ...Object.fromEntries(Object.entries(fixed).map(([label, list]) => [label, { full: true, list }])) };
+  const { systemLists = {}, systemFull = [] } = await chrome.storage.local.get(["systemLists", "systemFull"]);
+  const lists = { ...systemLists }, full = new Set(systemFull), twice = {}, notes = [];
+  for (const [label, { list, full: all }] of Object.entries(found)) {
+    const trimmed = list.map(name => name.trim()).filter(Boolean), unique = [...new Set(trimmed)].sort((a, b) => a.localeCompare(b, "he"));
+    if (!unique.length) continue;
+    const before = systemLists[label]?.length ?? 0;
+    if (unique.length < before) {
+      notes.push(`${label}: נטענו ${unique.length} ערכים, פחות מ-${before} שהיו שמורים. ` + (all ? "הרשימה מלאה, ולכן היא הוחלפה." : "לא בטוח שהרשימה מלאה, ולכן נשארה הקודמת."));
+      if (!all) { full.delete(label); continue; }
+    }
+    lists[label] = unique;
+    if (all) full.add(label); else full.delete(label);
+    const again = new Set(trimmed.filter((name, i) => trimmed.indexOf(name) !== i));
+    if (again.size) twice[label] = [...again];
   }
-  jobs.forEach((job, i) => start(tabs[i].id, job, site.id));
+  for (const label of Object.keys(systemLists)) if (!found[label]?.list.length) { full.delete(label); notes.push(`${label}: לא נטענה עכשיו, ונשארה הרשימה הקודמת.`); }
+  await chrome.storage.local.set({ systemLists: lists, systemFull: [...full], systemTwice: twice });
+  report(siteTab, { type: "lists", lists, full: [...full], twice, notes });
   return "";
 }
 
@@ -73,15 +235,10 @@ const GENERAL = {
 async function source(code) {
   const { url } = await chrome.storage.local.get("url");
   if (!url) return { error: "קודם מגדירים את כתובת המערכת, בדף של התוסף." };
-  const get = async path => {
-    const response = await fetch(`${new URL(url).origin}/api/investment-portfolios${path}`, { credentials: "include" });
-    if (!response.ok) throw new Error("source " + response.status);
-    return response.json();
-  };
-  const query = new URLSearchParams({ take: 5, skip: 0, "filters[id__number]": code });
-  const listed = (await get("?" + query)).rows.find(p => p.id === Number(code));
+  const query = { take: 5, skip: 0, "filters[id__number]": code };
+  const listed = (await read("investment-portfolios", query)).rows.find(p => p.id === Number(code));
   if (!listed) return { error: `תיק ${code} לא נמצא במערכת.` };
-  const full = { ...await get("/" + Number(code)), ...listed };
+  const full = { ...await read("investment-portfolios/" + Number(code)), ...listed };
   const values = {};
   for (const [label, name] of Object.entries(GENERAL)) if (["string", "boolean"].includes(typeof full[name]) && full[name] !== "") values[label] = full[name];
   return { values };
@@ -109,11 +266,18 @@ async function front(tabId) {
   showing = false;
 }
 
-async function edit(tabId, { row, code, siteTab }) {
+async function edit(tabId, code) {
+  let work;
+  await alone(async () => {
+    ({ [key(tabId)]: work } = await memory.get(key(tabId)));
+    if (!work) return;
+    work = { ...work, job: { row: work.job.row, code }, phase: "opening" };
+    await memory.set({ [key(tabId)]: work });
+  });
+  if (!work) return;
   // Known to the site from this moment, whatever happens next
-  report(siteTab, { type: "row", id: row.id, state: "working", number: String(code) });
-  await chrome.tabs.update(tabId, { url: await address(true, code) });
-  await start(tabId, { row, code }, siteTab);
+  report(work.siteTab, { type: "row", id: work.job.row.id, state: "working", number: String(code) });
+  await begin(tabId, work);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
@@ -122,7 +286,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.type === "manage" && sender.url?.startsWith(SITE)) chrome.tabs.create({ url: "chrome://extensions/?id=" + chrome.runtime.id });
   // Reads the extension's files again from its folder. Not while a portfolio is being made.
   if (message.type === "reload" && sender.url?.startsWith(SITE)) {
-    chrome.storage.session.get(null).then(jobs => { if (!Object.keys(jobs).length) chrome.runtime.reload(); });
+    memory.get(null).then(all => { if (!all.queue?.length && !tabsAtWork(all).length) chrome.runtime.reload(); });
   }
   if (message.type === "source" && sender.url?.startsWith(SITE)) {
     source(message.code).then(respond, error => { console.warn(error); respond({ error: "לא הצלחנו לקרוא את התיק. בדקו שאתם מחוברים למערכת." }); });
@@ -130,30 +294,35 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   if (message.type === "fill" || message.type === "lists") {
     if (!sender.url?.startsWith(SITE)) return false;
-    const jobs = message.type === "fill" ? message.rows.map(row => ({ row })) : [{ fields: message.fields }];
-    open(jobs, sender.tab).then(respond, error => { console.warn(error); respond("פתיחת הלשוניות נכשלה."); });
+    const [work, failed] = message.type === "fill" ? [add(message.rows, sender.tab.id), "פתיחת הלשוניות נכשלה."]
+      : [readLists(sender.tab.id), "הרשימות לא נקראו, ונשארו הקודמות. בדקו שאתם מחוברים למערכת."];
+    work.then(respond, error => { console.warn(error); respond(failed); });
     return true;
   }
+  if (message.type === "drop" && sender.url?.startsWith(SITE)) drop(sender.tab.id, message.ids);
   // Chrome does not draw hidden tabs, so a tab that is stuck asks to be shown for a moment
   if (message.type === "front") front(sender.tab.id);
-  if (message.type === "copied") edit(sender.tab.id, message);
-  if (message.type === "report") {
-    chrome.storage.session.remove(key(sender.tab.id)).then(() => {
-      const { lists, state, number } = message.report;
-      const read = lists && Object.keys(lists).length;
-      if (read) chrome.storage.local.set({ systemLists: lists });
-      report(message.siteTab, message.report);
-      // Nothing left to do there, or nothing was made. Only a tab that needs a look stays open.
-      if (read || (state === "saved" && number) || state === null) close(sender.tab.id, message.siteTab);
-    });
+  if (message.type === "names") { namesOf(message.label).then(respond, error => { console.warn(error); respond(null); }); return true; }
+  // false: this tab has no row any more, so it must not save
+  if (message.type === "saving") {
+    alone(async () => {
+      const name = key(sender.tab.id), { [name]: work } = await memory.get(name);
+      if (!work) return false;
+      await memory.set({ [name]: { ...work, pressed: true } });
+      return true;
+    }).then(respond, () => respond(false));
+    return true;
   }
+  if (message.type === "copied") edit(sender.tab.id, message.code).catch(error => console.warn(error));
+  if (message.type === "report") { const { type, id, ...result } = message.report; done(sender.tab.id, result); }
   return false;
 });
 
 chrome.tabs.onRemoved.addListener(async tabId => {
-  const { [key(tabId)]: job } = await chrome.storage.session.get(key(tabId));
-  if (!job) return;
-  await chrome.storage.session.remove(key(tabId));
-  const text = job.code ? "הלשונית נסגרה לפני שההעתק עודכן, ונשארו בו פרטים מהתיק המקורי" : "הלשונית נסגרה באמצע";
-  report(job.siteTab, job.id ? { type: "row", id: job.id, state: "check", number: job.code && String(job.code), text } : { type: "message", text, bad: true });
+  await lost(tabId);
+  await drop(tabId); // the site was closed: what waits is not made, because no one would see the result
+  const old = Object.entries(await memory.get(null)).filter(([name, value]) => name.startsWith("left") && value === tabId).map(([name]) => name);
+  if (old.length) await memory.remove(old);
 });
+// Such as the sign-in page, when the system signs the user out
+chrome.tabs.onUpdated.addListener((tabId, change) => { if (change.status === "complete") check(tabId); });

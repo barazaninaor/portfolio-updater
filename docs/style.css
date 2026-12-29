@@ -82,7 +82,7 @@ thead .icon { margin-inline-start:4px; padding:0 6px; border-color:var(--line); 
 .result { min-width:110px; padding:0 9px; font-size:14px; }
 .result.saved { color:#5fd08a; font-weight:600; }
 [data-theme=light] .result.saved { color:#117865; }
-.result.check { color:var(--warn); text-align:start; }
+.result.check, .result.unsaved, .result.exists { color:var(--warn); text-align:start; }
 
 /* The extension */
 summary { cursor:pointer; font-weight:600; }

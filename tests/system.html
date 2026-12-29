@@ -1,0 +1,106 @@
+<!DOCTYPE html><html lang="he" dir="rtl"><meta charset="utf-8"><title>מערכת מדומה</title>
+<!-- A stand-in for the system's page, with made-up data. It keeps the parts that fill.js relies on. -->
+<style>body{font:13px Arial}[role=dialog]{position:fixed;inset:20px;overflow:auto;background:#fff;border:1px solid}.g{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.p-select{display:flex;border:1px solid;height:20px}.p-select span{flex:1}.p-select-overlay,.auto{position:fixed;top:0;left:0;width:260px;background:#ffd;z-index:9}
+.box{height:120px;overflow-y:auto;position:relative}[role=option]{height:30px;overflow:hidden;white-space:pre}ul{margin:0;padding:0;list-style:none}</style>
+<div>השקעות &gt; <span>הגדרת תיקים</span></div>
+<div style="display:flex;gap:9px"><button>הגדרת תיקים</button><button>תנועות</button><button id="plus"><svg width="9" height="9"></svg></button></div>
+<script src="../docs/fields.js"></script><script>
+"use strict";
+const sys = parent.system, Q = new URLSearchParams(location.search), wait = ms => new Promise(r => setTimeout(r, ms));
+window.fetch = sys.fetch;
+const el = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); for (const k of ["role"]) if (props[k]) e.setAttribute(k, props[k]); e.append(...inside); return e; };
+let shut = null;
+const closeList = () => { const f = shut; shut = null; f?.(); };
+document.addEventListener("click", e => { if (shut && !e.target.closest(".auto, .p-select-overlay, .field")) closeList(); });
+
+// Draws only the options in view, and only on a scroll event, like the system
+function select(name, value) {
+  const label = el("span", { role: "combobox", tabIndex: 0, className: "p-select-label", textContent: value || "\u00a0" });
+  const box = el("div", { className: "p-select" }, label);
+  box.onclick = () => {
+    closeList();
+    let items = sys.list(name);
+    const ul = el("ul", { role: "listbox" }), space = el("div", { className: "box" }, ul), search = el("input");
+    const draw = () => {
+      ul.style.cssText = `height:${items.length * 30}px;position:relative`;
+      const from = Math.floor(space.scrollTop / 30);
+      ul.replaceChildren(...items.slice(from, from + 12).map((text, i) => {
+        const li = el("li", { role: "option", textContent: text });
+        li.style.cssText = `position:absolute;width:100%;top:${(from + i) * 30}px`;
+        li.onclick = () => { label.textContent = text; closeList(); changed(); };
+        return li;
+      }));
+    };
+    space.onscroll = e => { if (!(sys.conf.hidden && e.isTrusted)) draw(); }; // Chrome sends no scroll events in a hidden tab
+    search.oninput = () => { items = sys.list(name).filter(x => x.toLowerCase().includes(search.value.trim().toLowerCase())); space.scrollTop = 0; setTimeout(draw, 50); };
+    const over = el("div", { className: "p-select-overlay" }, ...(sys.conf.noSearch ? [] : [search]), space);
+    document.body.append(over); draw();
+    shut = () => setTimeout(() => over.remove(), 60);
+  };
+  return { box, read: () => label.textContent.trim() };
+}
+function auto(names, value) {
+  const input = el("input", { role: "combobox", value: value || "" }), box = el("div", { className: "p-autocomplete" }, input);
+  let timer, chosen = Boolean(value);
+  input.oninput = () => {
+    chosen = false; clearTimeout(timer); closeList();
+    if (input.value) timer = setTimeout(() => {
+      const over = el("div", { className: "auto box" }, el("ul", { role: "listbox" }, ...names().filter(x => x.includes(input.value)).slice(0, 50).map(text => {
+        const li = el("li", { role: "option", textContent: text }); li.onclick = () => { input.value = text; chosen = true; closeList(); changed(); }; return li;
+      })));
+      document.body.append(over); shut = () => over.remove();
+    }, 80);
+  };
+  input.onblur = () => { if (!chosen) input.value = ""; };
+  return { box, read: () => input.value };
+}
+let changed = () => {};
+function form(title, fields, record, save) {
+  const grid = el("div", { className: "g" }), button = el("button", { disabled: true }, el("span", { textContent: "שמור" })), note = el("span"), parts = [];
+  for (const field of fields) {
+    const id = "f" + Math.random().toString(36).slice(2), old = record[field.label];
+    const label = el("label", { htmlFor: id, textContent: field.label.replace('"', "׳׳") + (field.required ? " *" : "") });
+    let part;
+    if (field.kind === "check") { const i = el("input", { type: "checkbox", id, checked: old ?? Boolean(field.on) }); part = { box: i, read: () => i.checked }; }
+    else if (field.names) part = auto(field.names, old);
+    else if (field.kind === "list") part = select(field.label, old);
+    else {
+      const i = el(field.kind === "long" ? "textarea" : "input", { id, value: old || "", disabled: Boolean(field.off) });
+      if (field.kind === "date") i.onblur = () => { const m = i.value.match(/^(\d\d)\D(\d\d)\D(\d{4})$/); i.value = m ? m.slice(1).join("-") : ""; };
+      if (sys.conf.steals === field.label) i.onfocus = () => { grid.querySelector("input:not([role]):not(:disabled)").focus(); };
+      part = { box: i, read: () => i.value };
+    }
+    grid.append(el("div", { className: "field" }, label, el("div", {}, part.box)));
+    if (sys.conf.double === field.label) grid.append(el("div", { className: "field" }, el("label", { textContent: field.label }), el("div", {}, el("input"))));
+    parts.push({ field, read: part.read });
+  }
+  changed = () => { const miss = parts.filter(p => p.field.required && !p.read()).map(p => p.field.label); button.disabled = miss.length > 0; note.textContent = miss.length ? "יש למלא: " + miss.join(", ") : ""; };
+  const box = el("div", { role: "dialog" }, el("h1", { className: "p-dialog-title", textContent: title }), grid, note, button);
+  for (const type of ["input", "focusout", "change"]) box.addEventListener(type, () => setTimeout(changed));
+  button.onclick = async () => {
+    sys.presses++;
+    if (sys.conf.failSave) return document.body.append(el("div", { role: "alert", textContent: "שגיאת שרת" }));
+    await wait(100); save(Object.fromEntries(parts.map(p => [p.field.label, p.read()]))); box.remove();
+  };
+  document.body.append(box); changed();
+}
+const FORM = [{ label: "סוכן", kind: "text", off: true }, ...FIELDS.filter(f => f.kind !== "source").map(f => (f.label === "לקוח" ? { ...f, names: sys.clientNames } : f.label === "שם בנק" ? { ...f, names: () => sys.banks } : f))];
+setTimeout(() => {
+  if (!Q.has("dialog")) return;
+  const id = Number(Q.get("dialogItemId")), record = sys.portfolios.find(p => p.id === id);
+  if (record) form("עדכן תיק קוד: " + id, FORM, record.form, values => sys.update(id, values));
+  else form("הוסף תיק השקעות חדש", FORM, {}, values => sys.add(values));
+}, 150);
+document.getElementById("plus").onclick = () => {
+  const menu = el("ul", { role: "menu" }, el("li", { role: "menuitem" }, el("a", { textContent: "העתק תיק" })));
+  menu.querySelector("a").onclick = () => {
+    menu.remove();
+    form("העתק תיק", [{ label: "תיק קיים", required: true, names: () => sys.portfolios.map(p => `${p.portfolioName} (${p.id})`) }, { label: "ללקוח", names: sys.clientNames }, { label: "שם תיק חדש", kind: "text", required: true }], {}, values => {
+      const from = sys.portfolios.find(p => p.id === Number(values["תיק קיים"].match(/\((\d+)\)$/)[1]));
+      sys.add({ ...from.form, "לקוח": values["ללקוח"], "שם התיק": values["שם תיק חדש"] });
+    });
+  };
+  document.body.append(menu);
+};
+</script></html>

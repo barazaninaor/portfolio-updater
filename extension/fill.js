@@ -1,6 +1,6 @@
 "use strict";
-// Runs in the system's tab and does one job there: creates a portfolio, copies one, edits a copy, or reads the lists.
-// It never guesses: a dropdown value is chosen only on an exact match, and a form is saved only if every field took.
+// Runs in the system's tab and does one job there: creates a portfolio, copies one, or edits a copy.
+// It never guesses: a dropdown value is chosen only when one value fits, and a form is saved only if every field took.
 (() => {
   if (globalThis.startJob) return; // a second copy could save the same row twice
   const NEW = "הוסף תיק השקעות חדש", COPY = "העתק תיק", EDIT = code => "עדכן תיק קוד: " + code;
@@ -19,6 +19,8 @@
   const bare = text => clean(text).replace(/ ?\([^()]*\)$/, ""); // the lists show "name (number)"
   const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
   const all = (root, selector) => [...root.querySelectorAll(selector)];
+  // An error whose text is meant for the user
+  class Told extends Error {}
   const tell = message => chrome.runtime.sendMessage(message)?.catch?.(() => {});
 
   // The rows run in parallel tabs, and a hidden tab is slow: its time counts for a tenth, and it asks to be shown.
@@ -43,18 +45,23 @@
   }
   const dialog = title => all(document, "[role=dialog]").find(box => visible(box) && withText(box, title).length);
 
+  // Goes by the form's labels only. The same words may also be the value chosen in another field,
+  // such as "חשבון בנק" in "קטגורית השקעה". Two fields with the same label: an error, never the first one.
+  const SHOWN = "[role=combobox], [role=listbox], [role=option], .p-select, .p-select-overlay, .p-autocomplete, .p-autocomplete-overlay, input, textarea";
   function findControl(form, field) {
     const selector = field.kind === "check" ? "input[type=checkbox]" : CONTROLS;
-    for (const text of withText(form, field.label)) {
-      const label = text.closest("label");
-      if (label?.control?.matches(selector)) return label.control;
-      for (let box = text.parentElement; box && box !== form && form.contains(box); box = box.parentElement) {
-        const found = all(box, selector);
-        if (found.length === 1) return found[0];
-        if (found.length) break;
+    const found = new Set();
+    for (const label of all(form, "label")) {
+      if (clean(label.textContent) !== clean(field.label) || !visible(label) || label.closest(SHOWN)) continue;
+      if (label.control?.matches(selector)) { found.add(label.control); continue; }
+      for (let box = label.parentElement; box && box !== form; box = box.parentElement) {
+        const near = all(box, selector);
+        if (near.length === 1) found.add(near[0]);
+        if (near.length) break;
       }
     }
-    return null;
+    if (found.size > 1) throw new Told("יש בטופס כמה שדות בשם הזה, ואי אפשר לדעת באיזה למלא");
+    return [...found][0] ?? null;
   }
 
   const fire = (el, type, Kind = Event, extra = {}) => el.dispatchEvent(new Kind(type, { bubbles: true, cancelable: true, composed: true, ...extra }));
@@ -76,7 +83,10 @@
   }
 
   function type(el, text) {
+    if (!el.matches("input, textarea")) throw new Told("השדה שנמצא הוא לא שדה טקסט");
     enter(el);
+    // The text goes to whatever has the focus, so without it nothing is typed
+    if (document.activeElement !== el) throw new Told("לא הצלחנו להיכנס לשדה");
     el.select?.();
     // Behaves like typing, so masks and number fields accept it
     document.execCommand(text ? "insertText" : "delete", false, text);
@@ -105,43 +115,75 @@
     return box;
   };
 
+  // The names in the list that fit the value: the very same characters, and only when there are none, a looser comparison.
+  // The same function is in the site's app.js.
+  function match(names, value, label) {
+    const loose = clean(value), tries = [
+      name => name.trim() === value.trim(),
+      name => clean(name) === loose,
+      name => bare(name) === loose,
+      name => label === "מטבע" && clean(name).startsWith(loose + " - "), // "ILS" for "ILS - Israeli New Shekel"
+    ];
+    for (const fits of tries) { const found = names.filter(fits); if (found.length) return found; }
+    return [];
+  }
+  const TWICE = "הערך מופיע במערכת כמה פעמים באותו שם בדיוק, ואי אפשר לדעת באיזה לבחור";
+
   // code: choose by the number in parentheses instead of by the text
-  async function choose(el, value, code = false) {
+  async function choose(el, field, code = false) {
+    const { value, label } = field, search = editable(el);
     if (!await closeLists()) return "רשימה של שדה קודם נשארה פתוחה";
+    let target = value.trim();
+    if (!search) {
+      // A dropdown draws only a few of its values, so which of them fits is decided by the system's full list
+      const names = await chrome.runtime.sendMessage({ type: "names", label }).catch(() => null);
+      if (names?.length) {
+        const fits = match(names, value, label);
+        if (!fits.length) {
+          const near = names.filter(name => clean(name).includes(clean(value))).slice(0, 4);
+          return near.length ? "אין ערך זהה. דומים: " + near.join(", ") : "הערך לא נמצא ברשימה";
+        }
+        if (fits.length > 1) return new Set(fits.map(name => name.trim())).size === 1 ? TWICE : "יש כמה מתאימים, צריך לכתוב בדיוק כמו ברשימה: " + fits.slice(0, 4).join(", ");
+        target = fits[0].trim();
+        if (valueOf(el) === target) return "";
+      }
+    }
     enter(el);
-    if (editable(el)) type(el, value); else press(el);
+    if (search) type(el, value); else press(el);
     const find = () => {
       const list = options();
       if (code) return list.filter(o => o.textContent.trim().endsWith(`(${value})`));
-      const exact = list.filter(o => clean(o.textContent) === clean(value));
-      return exact.length ? exact : list.filter(o => bare(o.textContent) === clean(value));
+      if (!search) return list.filter(o => o.textContent.trim() === target);
+      const fits = match(list.map(o => o.textContent), value, label);
+      return list.filter(o => fits.includes(o.textContent));
     };
-    if (!editable(el) && await until(() => options().length, 6000) && !find().length) {
-      // A long list draws only the part in view: use its search box, and then scroll if there are many results
-      const search = options()[0].closest(".p-select-overlay")?.querySelector("input");
-      if (search) { type(search, value); await until(() => find().length || !options().length, 2000); }
-      const box = scroller();
-      for (let i = 0; box && i < 500 && !find().length; i++) {
-        const top = box.scrollTop;
-        box.scrollTop = top + box.clientHeight * 0.8;
+    if (!search && await until(() => options().length, 6000) && !find().length) {
+      // Use the list's search box, and then scroll if there are many results
+      const box = options()[0].closest(".p-select-overlay")?.querySelector("input");
+      if (box) { type(box, target); await until(() => find().length || !options().length, 2000); }
+      const list = scroller();
+      for (let i = 0, still = 0; list && i < 800 && still < 5 && !find().length; i++) {
+        const top = list.scrollTop;
+        list.scrollTop = top + list.clientHeight * 0.8;
+        fire(list, "scroll", Event, { bubbles: false }); // Chrome sends none in a hidden tab, and no more values are drawn
         await sleep(60);
-        if (box.scrollTop <= top) break;
+        still = list.scrollTop <= top ? still + 1 : 0;
       }
     }
-    await until(() => find().length, editable(el) ? 6000 : 1500);
+    await until(() => find().length, search ? 6000 : 1500);
     await sleep(300); // the list may still be filtering
     const found = find();
     if (found.length !== 1) {
       const near = (found.length ? found : options().filter(o => clean(o.textContent).includes(clean(value)))).map(o => o.textContent.trim()).slice(0, 4);
-      if (editable(el)) type(el, "");
+      if (search) type(el, "");
       leave(el);
       await closeLists();
-      if (found.length) return "יש כמה מתאימים, צריך לכתוב כולל המספר: " + near.join(", ");
+      if (found.length) return search ? "יש כמה מתאימים, צריך לכתוב כולל המספר: " + near.join(", ") : TWICE;
       return near.length ? "אין ערך זהה. דומים: " + near.join(", ") : "הערך לא נמצא ברשימה";
     }
-    const text = clean(found[0].textContent);
+    const text = found[0].textContent.trim();
     press(found[0]);
-    const taken = () => [text, bare(text)].includes(clean(valueOf(el)));
+    const taken = () => (search ? [clean(text), bare(text)].includes(clean(valueOf(el))) : valueOf(el) === text);
     await until(taken, 1500);
     leave(el);
     await closeLists();
@@ -167,7 +209,7 @@
       return el.checked === field.value ? "" : "הסימון לא נקלט";
     }
     if (field.value === "") return empty(el);
-    if (field.kind === "list") return clean(valueOf(el)) === clean(field.value) ? "" : choose(el, field.value);
+    if (field.kind === "list") return valueOf(el) === field.value.trim() ? "" : choose(el, field);
     if (field.kind === "date") {
       const [y, m, d] = field.value.split("-");
       type(el, `${d}-${m}-${y}`);
@@ -191,7 +233,7 @@
       if (stopped() || !form) break;
       step(field.label);
       let error;
-      try { error = await fillOne(form, field); } catch (e) { console.warn("fibonacci-updater:", e); error = "המילוי נכשל"; }
+      try { error = await fillOne(form, field); } catch (e) { console.warn("fibonacci-updater:", e); error = e instanceof Told ? e.message : "המילוי נכשל"; }
       if (error) problems.push(`${field.label}: ${error}`);
     }
     if (stopped() || !dialog(title)) problems.push("המילוי הופסק באמצע");
@@ -199,6 +241,7 @@
   }
 
   const CANNOT = "אי אפשר לשמור.";
+  let pressed = false; // "save" was pressed, so from here on the portfolio may exist
   // Presses save once and waits for the form to close. Returns an error or "".
   async function save(title) {
     const button = () => withText(dialog(title) ?? document.createElement("i"), "שמור").map(el => el.closest("button")).find(Boolean);
@@ -207,6 +250,10 @@
       const why = all(dialog(title) ?? document.body, "*").find(el => !el.children.length && el.textContent.trim().startsWith("יש למלא"));
       return CANNOT + " " + (why?.textContent.trim() ?? "");
     }
+    // The extension writes it down first, for the case that this tab is closed. It refuses if the row was sent again.
+    if (await chrome.runtime.sendMessage({ type: "saving" }).catch(() => false) === false) return CANNOT + " הלשונית כבר לא מחוברת לתוסף";
+    if (stopped()) return CANNOT + " המילוי הופסק";
+    pressed = true;
     button().click();
     if (await until(() => !dialog(title), 30000)) return "";
     const alerts = all(document, "[role=alert]").filter(visible).map(el => el.textContent.trim()).join(" | ").slice(0, 300);
@@ -221,10 +268,23 @@
   }
   const newest = take => read("investment-portfolios", { sortBy: "id", sortOrder: "desc", take, skip: 0 });
 
+  const byId = async code => (await read("investment-portfolios", { take: 5, skip: 0, "filters[id__number]": code })).find(p => p.id === code);
+  // All the portfolios of one client with this name, the newest first
+  async function sameName(name, client) {
+    const found = [];
+    for (;;) {
+      const page = await read("investment-portfolios", { sortBy: "id", sortOrder: "desc", take: 500, skip: found.length, "filters[groupAccountId__number]": client });
+      if (page.some(p => p.groupAccountId !== client)) throw new Error("Portfolios of another client");
+      found.push(...page);
+      if (page.length < 500) break;
+    }
+    return found.filter(p => clean(p.portfolioName) === clean(name));
+  }
+
   // Other rows are saved at the same moment, so the newest portfolio may be theirs: go by name and client too
   async function findCode(last, name, client) {
     for (let i = 0; i < 12; i++) {
-      const mine = (await newest(50)).filter(p => p.id > last && clean(p.portfolioName) === clean(name) && p.groupAccountId === client);
+      const mine = (await sameName(name, client)).filter(p => p.id > last);
       if (mine.length) return mine.length === 1 ? mine[0].id : 0;
       await sleep(1000);
     }
@@ -335,13 +395,20 @@
     if (!problems.length && !client) problems.push("מספר הלקוח לא זוהה");
     if (problems.length) {
       say(`שורה ${row.row}: לא נשמר.`, problems);
-      return { state: "check", text: "לא נשמר. " + problems.join("; ") };
+      return { state: "unsaved", text: "לא נשמר. " + problems.join("; ") };
+    }
+    const name = value(row, "שם התיק");
+    if (!row.force) {
+      step("בודק שהתיק לא קיים כבר");
+      const twins = (await sameName(name, client)).map(p => p.id);
+      if (twins.length) return { state: "exists", number: twins.join(", "), text: "לא נוצר, כי ללקוח כבר יש במערכת תיק בשם הזה" };
     }
     const last = (await newest(1))[0].id; // before saving, so an older portfolio is never taken for the new one
     step("שומר");
     const error = await save(title);
-    const code = await findCode(last, value(row, "שם התיק"), client).catch(() => 0);
+    const code = await findCode(last, name, client).catch(() => 0);
     if (code) return { code };
+    if (!pressed) { say(`שורה ${row.row}: לא נשמר.`, [error]); return { state: "unsaved", text: "לא נשמר. " + error }; }
     const text = error || "נשמר, אבל קוד התיק לא זוהה בוודאות";
     say(`שורה ${row.row}: ${text}`);
     return { state: error ? "check" : "saved", text };
@@ -359,7 +426,7 @@
     if (closed) { say(`שורה ${row.row}: ${closed}. לא נוצר כלום.`); return { state: null, text: closed }; }
     await sleep(500);
     say(`שורה ${row.row}: בוחר את תיק ${row.source}`);
-    const error = await choose(findControl(dialog(COPY), { label: "תיק קיים", kind: "list" }), row.source, true);
+    const error = await choose(findControl(dialog(COPY), { label: "תיק קיים", kind: "list" }), { label: "תיק קיים", value: row.source }, true);
     if (error) { say(`שורה ${row.row}: תיק ${row.source} לא נמצא. לא נוצר כלום.`); return { state: null, text: `תיק ${row.source} לא נמצא` }; }
     const made = await make(row, COPY, [
       { label: "ללקוח", kind: "list", value: value(row, "לקוח") },
@@ -384,7 +451,7 @@
     const error = await save(title);
     // Save also stays off when the copy already matches the row. The check below decides.
     if (error && error.trim() !== CANNOT) { say(`תיק ${code}: ${error}`); return failed(error); }
-    const saved = (await newest(200)).find(p => p.id === code);
+    const saved = await byId(code);
     if (!saved) return { state: "check", number, text: "העדכון נשמר, אבל לא הצלחנו לוודא שפרטי התיק המקורי נמחקו" };
     const left = clear.filter(({ label }) => { const v = saved[PERSONAL[label]]; return v && Number(v) !== 0; }).map(f => f.label);
     if (left.length) { say(`תיק ${code}: נשארו פרטים מתיק ${row.source}:`, left); return failed("לא נמחקו: " + left.join(", ")); }
@@ -401,64 +468,12 @@
     }
   }
 
-  // Every value of one dropdown. Long lists may draw only the part in view, so scroll through it.
-  async function readList(form, field) {
-    const el = findControl(form, field);
-    if (!el || locked(el)) return [];
-    el.scrollIntoView({ block: "center" });
-    if (!await closeLists()) return [];
-    enter(el);
-    // Only the field's own arrow. The + beside it adds a value to the system and must not be pressed.
-    press(el.closest(".p-autocomplete")?.querySelector(".p-autocomplete-dropdown") ?? el);
-    if (!await until(() => options().length, 5000)) return [];
-    await sleep(300);
-    const found = new Set();
-    const take = () => options().forEach(o => { const text = o.textContent.trim(); if (text) found.add(text); });
-    take();
-    const box = scroller();
-    for (let i = 0; box && i < 500; i++) {
-      const top = box.scrollTop;
-      box.scrollTop = top + box.clientHeight * 0.8;
-      await sleep(60);
-      take();
-      if (box.scrollTop <= top) break;
-    }
-    leave(el);
-    await closeLists();
-    return [...found];
-  }
-
-  async function lists(fields) {
-    const result = {};
-    say("קורא את רשימת הלקוחות");
-    const clients = [];
-    for (;;) { // only the name and number are kept
-      const page = await read("group-accounts", { take: 1000, skip: clients.length });
-      clients.push(...page.map(c => `${String(c.accountName).trim()} (${c.id})`));
-      if (page.length < 1000) break;
-    }
-    if (clients.length) result["לקוח"] = [...new Set(clients)].sort((a, b) => a.localeCompare(b, "he"));
-    if (await until(() => dialog(NEW), 25000)) {
-      await sleep(500);
-      for (const field of fields.filter(f => f.label !== "לקוח")) {
-        if (stopped() || !dialog(NEW)) break;
-        say("קורא את הרשימה: " + field.label);
-        const list = await readList(dialog(NEW), field);
-        if (list.length) result[field.label] = list;
-      }
-    }
-    say("הקריאה הסתיימה. לא נשמר כלום.");
-    return result;
-  }
-
+  let begun = false;
   globalThis.startJob = async (job, siteTab) => {
+    if (begun) return; // a second time could save the same row twice
+    begun = true;
     panel();
-    const { row, code, fields } = job;
-    if (fields) {
-      let found = {};
-      try { found = await lists(fields); } catch (e) { console.warn("fibonacci-updater:", e); say("הקריאה נכשלה. בדקו שאתם מחוברים למערכת."); }
-      return tell({ type: "report", siteTab, report: { type: "lists", lists: found } });
-    }
+    const { row, code } = job;
     let result, ready = false;
     try {
       if (!code) await newest(1); // signed in, and the code will be readable. Until here nothing was sent.
@@ -466,8 +481,9 @@
       result = code ? await edit(row, code) : row.source ? await copy(row) : await create(row);
     } catch (e) {
       console.warn("fibonacci-updater:", e);
-      result = ready ? { state: "check", number: code ? String(code) : undefined, text: "התהליך נכשל באמצע" }
-        : { state: null, text: "אין גישה לנתוני המערכת. בדקו שאתם מחוברים" };
+      result = !ready ? { state: null, stop: true, text: "אין גישה לנתוני המערכת. בדקו שאתם מחוברים" }
+        : code || pressed ? { state: "check", number: code ? String(code) : undefined, text: "התהליך נכשל באמצע" }
+          : { state: "unsaved", text: "לא נשמר. " + (e instanceof Told ? e.message : "התהליך נכשל לפני השמירה") };
     }
     if (result.copied) { say(`נוצר תיק ${result.copied}. פותח אותו לעריכה`); return tell({ type: "copied", siteTab, row, code: result.copied }); }
     if (result.state === "saved" && result.number) say(`נשמר. קוד תיק ${result.number}`);

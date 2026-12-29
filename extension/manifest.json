@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "יצירת תיקי השקעות",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "ממלא ושומר במערכת את התיקים שהוזנו באתר יצירת התיקים.",
   "minimum_chrome_version": "111",
-  "permissions": ["scripting", "storage"],
+  "permissions": ["scripting", "storage", "alarms"],
   "host_permissions": ["https://naorbarazanigfo.github.io/fibonacci-updater/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": { "service_worker": "background.js" },
