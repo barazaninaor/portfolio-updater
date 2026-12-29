@@ -1,5 +1,7 @@
 "use strict";
-const SITE = "https://naorbarazanigfo.github.io/fibonacci-updater/";
+// The site and its copy. The same addresses are in manifest.json.
+const SITES = ["https://naorbarazanigfo.github.io/fibonacci-updater/", "https://barazaninaor.github.io/portfolio-updater/"];
+const fromSite = sender => SITES.some(site => sender.url?.startsWith(site));
 
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 
@@ -283,23 +285,23 @@ async function edit(tabId, code) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!sender.tab) return false;
   // A site cannot link to this page, an extension can open it
-  if (message.type === "manage" && sender.url?.startsWith(SITE)) chrome.tabs.create({ url: "chrome://extensions/?id=" + chrome.runtime.id });
+  if (message.type === "manage" && fromSite(sender)) chrome.tabs.create({ url: "chrome://extensions/?id=" + chrome.runtime.id });
   // Reads the extension's files again from its folder. Not while a portfolio is being made.
-  if (message.type === "reload" && sender.url?.startsWith(SITE)) {
+  if (message.type === "reload" && fromSite(sender)) {
     memory.get(null).then(all => { if (!all.queue?.length && !tabsAtWork(all).length) chrome.runtime.reload(); });
   }
-  if (message.type === "source" && sender.url?.startsWith(SITE)) {
+  if (message.type === "source" && fromSite(sender)) {
     source(message.code).then(respond, error => { console.warn(error); respond({ error: "לא הצלחנו לקרוא את התיק. בדקו שאתם מחוברים למערכת." }); });
     return true;
   }
   if (message.type === "fill" || message.type === "lists") {
-    if (!sender.url?.startsWith(SITE)) return false;
+    if (!fromSite(sender)) return false;
     const [work, failed] = message.type === "fill" ? [add(message.rows, sender.tab.id), "פתיחת הלשוניות נכשלה."]
       : [readLists(sender.tab.id), "הרשימות לא נקראו, ונשארו הקודמות. בדקו שאתם מחוברים למערכת."];
     work.then(respond, error => { console.warn(error); respond(failed); });
     return true;
   }
-  if (message.type === "drop" && sender.url?.startsWith(SITE)) drop(sender.tab.id, message.ids);
+  if (message.type === "drop" && fromSite(sender)) drop(sender.tab.id, message.ids);
   // Chrome does not draw hidden tabs, so a tab that is stuck asks to be shown for a moment
   if (message.type === "front") front(sender.tab.id);
   if (message.type === "names") { namesOf(message.label).then(respond, error => { console.warn(error); respond(null); }); return true; }

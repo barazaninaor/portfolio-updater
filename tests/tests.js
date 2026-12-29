@@ -261,6 +261,12 @@ const tests = {
     equal(w.eval("collect()").result[0].values.filter(v => v.kind === "check").map(v => [v.label, v.value]), [["פעיל", true], ["תשואה", true], ["הוסף תיק לדוח", true]]);
     w.eval('setColumn({ label: "סחיר" }, true); rows = [emptyRow(), { ...rows[0], filled: undefined }]; fillFrom(rows[1], { "סחיר": true })'); equal(w.eval('rows.map(r => r["סחיר"])'), [false, true], "סחיר: ריק בתיק חדש, ובהעתקה כמו במקור");
   },
+  async "התוסף עובד רק משני האתרים"() {
+    const from = async url => { browser.tabs.get(1).url = url; return browser.message({ type: "source", code: "1000" }, 1); };
+    const manifest = await (await fetch(EXT + "/manifest.json")).json(), copy = "https://barazaninaor.github.io/portfolio-updater/";
+    for (const url of [SITE, copy]) { ok((await from(url))?.values, url); for (const list of [manifest.host_permissions, manifest.content_scripts[0].matches]) ok(list.includes(url + "*"), "manifest: " + url); }
+    equal(await from("https://barazaninaor.github.io/other/"), undefined, "אתר אחר");
+  },
   async "קוד כניסה: בלי קוד נכון האתר מוסתר"() {
     localStorage.removeItem("fibonacci-updater-access"); const d = (await browser.frame("../docs/index.html")).contentDocument, hidden = () => [d.getElementById("gate").hidden, d.getElementById("inside").hidden];
     equal(hidden(), [false, true]); d.getElementById("gate-code").value = "wrong"; d.querySelector("#gate button").click();
