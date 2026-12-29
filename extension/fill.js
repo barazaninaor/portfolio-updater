@@ -290,12 +290,20 @@
 
   async function openCopy() {
     const item = () => all(document, "[role=menuitem]").find(el => visible(el) && clean(el.textContent) === clean(COPY));
-    const plus = await until(plusButton, 20000);
-    if (!plus) return false;
-    press(plus);
-    if (!await until(item, 4000)) return false;
-    (item().querySelector("a") ?? item()).click();
-    return until(() => dialog(COPY), 6000);
+    if (!await until(plusButton, 20000)) return "כפתור ה-+ לא נמצא";
+    // The menu closes by itself when the page is still loading or changes size. Opening it makes nothing, so try again.
+    let menu = false;
+    for (let i = 0; i < 6; i++) {
+      if (!item()) { const plus = plusButton(); if (plus) press(plus); }
+      if (!await until(item, 1500)) continue;
+      menu = true;
+      await sleep(200); // the opening animation
+      const choice = item();
+      if (!choice) continue;
+      (choice.querySelector("a, .p-menu-item-link, .p-menu-item-content") ?? choice).click();
+      if (await until(() => dialog(COPY), 3000)) return "";
+    }
+    return menu ? "חלון ההעתקה לא נפתח" : "התפריט של ה-+ לא נפתח";
   }
 
   const value = (row, label) => row.values.find(v => v.label === label).value;
@@ -329,7 +337,8 @@
   }
 
   async function copy(row) {
-    if (!await openCopy()) return { state: null, text: "חלון ההעתקה לא נפתח" };
+    const closed = await openCopy();
+    if (closed) { say(`שורה ${row.row}: ${closed}. לא נוצר כלום.`); return { state: null, text: closed }; }
     await sleep(500);
     say(`שורה ${row.row}: בוחר את תיק ${row.source}`);
     const error = await choose(findControl(dialog(COPY), { label: "תיק קיים", kind: "list" }), row.source, true);
