@@ -59,6 +59,21 @@ async function open(jobs, siteTab) {
   return "";
 }
 
+// Stuck tabs are shown in turn, each long enough to move on
+const waiting = new Set();
+let showing = false;
+async function front(tabId) {
+  waiting.add(tabId);
+  if (showing) return;
+  showing = true;
+  for (const id of waiting) {
+    waiting.delete(id);
+    const shown = await chrome.tabs.update(id, { active: true }).catch(() => null);
+    if (shown) await new Promise(resolve => setTimeout(resolve, 2500));
+  }
+  showing = false;
+}
+
 async function edit(tabId, { row, code, siteTab }) {
   // Known to the site from this moment, whatever happens next
   report(siteTab, { type: "row", id: row.id, state: "working", number: String(code) });
@@ -81,7 +96,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
   // Chrome does not draw hidden tabs, so a tab that is stuck asks to be shown for a moment
-  if (message.type === "front") chrome.tabs.update(sender.tab.id, { active: true }).catch(() => {});
+  if (message.type === "front") front(sender.tab.id);
   if (message.type === "copied") edit(sender.tab.id, message);
   if (message.type === "report") {
     chrome.storage.session.remove(key(sender.tab.id)).then(() => {

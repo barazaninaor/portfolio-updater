@@ -21,15 +21,18 @@
   const all = (root, selector) => [...root.querySelectorAll(selector)];
   const tell = message => chrome.runtime.sendMessage(message)?.catch?.(() => {});
 
-  // The rows run in parallel tabs, and a hidden tab is slow: give it more time, and ask to be shown if it is stuck
+  // The rows run in parallel tabs, and a hidden tab is slow: its time counts for a tenth, and it asks to be shown.
+  // The time is added up step by step, so a tab that was just shown still gets its full time.
   async function until(test, ms) {
-    const start = Date.now();
-    let asked = start - 2500;
+    let spent = 0, last = Date.now(), asked = last - 2500;
     for (;;) {
       const result = test();
-      if (result || Date.now() - start > (document.hidden ? ms * 4 : ms)) return result;
+      if (result || spent > ms) return result;
       if (document.hidden && Date.now() - asked > 4000) { asked = Date.now(); tell({ type: "front" }); }
       await sleep(100);
+      const now = Date.now();
+      spent += document.hidden ? (now - last) / 10 : Math.min(now - last, 500);
+      last = now;
     }
   }
 
