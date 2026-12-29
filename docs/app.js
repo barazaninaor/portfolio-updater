@@ -31,6 +31,7 @@ function cell(row, r, field, c) {
   if (field.kind === "check") { input.type = "checkbox"; input.checked = row[field.label]; }
   else input.value = row[field.label];
   if (field.number) input.inputMode = "decimal";
+  if (field.kind === "source") { input.inputMode = "numeric"; input.placeholder = "מספר תיק"; }
   if (field.kind === "list") {
     if (lists[field.label]) input.setAttribute("list", "list-" + field.label);
     else input.title = "לכתוב בדיוק כמו ברשימה במערכת";
@@ -187,14 +188,22 @@ function collect() {
   rows.forEach((row, r) => {
     if (!used(row) || row.state) return;
     const values = [];
+    const source = row[SOURCE].trim();
     columns().forEach((field, c) => {
       const input = document.querySelector(`[data-at="${r},${c}"]`);
       if (field.kind === "check") return values.push({ ...field, value: row[field.label] });
       let value = row[field.label].trim(), error = "";
       if (input.validity.badInput) error = "התאריך לא מלא";
-      else if (field.required && !value) error = "שדה חובה";
+      else if (field.required && !value && (field.always || !source)) error = "שדה חובה";
       else if (field.number && value && !/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(value)) error = "צריך להיות מספר";
-      else if (field.kind === "list" && value && lists[field.label] && !lists[field.label].some(v => same(v) === same(value))) error = `"${value}" לא קיים ברשימה`;
+      else if (field.kind === "source" && value && !/^\d+$/.test(value)) error = "צריך להיות מספר תיק";
+      else if (field.kind === "list" && value && lists[field.label]) {
+        // The system shows "name (number)". The name alone is enough when only one has it.
+        const exact = lists[field.label].filter(v => same(v) === same(value));
+        const found = exact.length ? exact : lists[field.label].filter(v => same(v).replace(/ ?\([^()]*\)$/, "") === same(value));
+        if (found.length === 1) value = found[0];
+        else error = found.length ? `יש כמה בשם "${value}", צריך לבחור מהרשימה כולל המספר` : `"${value}" לא קיים ברשימה`;
+      }
       input.toggleAttribute("aria-invalid", false);
       if (error) {
         input.setAttribute("aria-invalid", "true");
@@ -202,9 +211,9 @@ function collect() {
         first ??= input;
       }
       if (field.number) value = value.replaceAll(",", "");
-      if (value) values.push({ ...field, value });
+      if (value && field.kind !== "source") values.push({ ...field, value });
     });
-    result.push({ id: row.id, row: r + 1, values });
+    result.push({ id: row.id, row: r + 1, source, values });
   });
   first?.focus();
   return { result, errors };

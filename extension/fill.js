@@ -1,18 +1,25 @@
 "use strict";
-// Runs in the system's tab. Fills the "new portfolio" form for one row, saves it and reads its code.
+// Runs in the system's tab and does one job there: creates a portfolio, copies one, edits a copy, or reads the lists.
 // It never guesses: a dropdown value is chosen only on an exact match, and a form is saved only if every field took.
 (() => {
-  if (globalThis.startPortfolio) return; // a second copy could save the same row twice
-  const TITLE = "הוסף תיק השקעות חדש";
-  const CONTROLS = "input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, select, [role=combobox]";
-  const CHECKS = "input[type=checkbox], [role=checkbox]";
+  if (globalThis.startJob) return; // a second copy could save the same row twice
+  const NEW = "הוסף תיק השקעות חדש", COPY = "העתק תיק", EDIT = code => "עדכן תיק קוד: " + code;
+  const CONTROLS = "input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, [role=combobox]";
+  // What belongs to one client only, with its name in the system's data. A copy brings these along, so they are emptied.
+  const PERSONAL = {
+    "השקעה ראשונית": "initialInvestment", "התחייבות": "commitment", "תאריך סגירה": "closeDate",
+    "שם בנק": "bankName", "סניף בנק": "bankBranch", "חשבון בנק": "bankAccount",
+    "מזהה תיק מקור": "sourcePortfolioId", "מזהה לקוח מקור": "sourceInvestorId",
+    "הערות": "notes", "הערות פנימיות": "internalNotes",
+  };
+
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const clean = text => String(text ?? "").replace(/[\u200e\u200f\u202a-\u202e*]/g, "").replace(/["'״׳“”’]/g, "")
     .replace(/\s+/g, " ").trim().toLowerCase();
+  const bare = text => clean(text).replace(/ ?\([^()]*\)$/, ""); // the lists show "name (number)"
   const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
   const all = (root, selector) => [...root.querySelectorAll(selector)];
-
-  const tellExtension = message => chrome.runtime.sendMessage(message)?.catch?.(() => {});
+  const tell = message => chrome.runtime.sendMessage(message)?.catch?.(() => {});
 
   // The rows run in parallel tabs, and a hidden tab is slow: give it more time, and ask to be shown if it is stuck
   async function until(test, ms) {
@@ -21,7 +28,7 @@
     for (;;) {
       const result = test();
       if (result || Date.now() - start > (document.hidden ? ms * 4 : ms)) return result;
-      if (document.hidden && Date.now() - asked > 4000) { asked = Date.now(); tellExtension({ type: "front" }); }
+      if (document.hidden && Date.now() - asked > 4000) { asked = Date.now(); tell({ type: "front" }); }
       await sleep(100);
     }
   }
@@ -31,34 +38,17 @@
     const found = all(root, "*").filter(el => el.textContent.length < 200 && clean(el.textContent) === clean(text) && visible(el));
     return found.filter(el => !found.some(other => other !== el && el.contains(other)));
   }
-
-  function findForm() {
-    for (const title of withText(document.body, TITLE)) {
-      for (let box = title.parentElement; box && box !== document.body; box = box.parentElement) {
-        if (withText(box, "שם התיק").length && box.querySelector(CONTROLS)) return box;
-      }
-    }
-    return null;
-  }
+  const dialog = title => all(document, "[role=dialog]").find(box => visible(box) && withText(box, title).length);
 
   function findControl(form, field) {
-    const selector = field.kind === "check" ? CHECKS : CONTROLS;
+    const selector = field.kind === "check" ? "input[type=checkbox]" : CONTROLS;
     for (const text of withText(form, field.label)) {
       const label = text.closest("label");
       if (label?.control?.matches(selector)) return label.control;
-      for (let box = text.parentElement; box && form.contains(box) && box !== form; box = box.parentElement) {
+      for (let box = text.parentElement; box && box !== form && form.contains(box); box = box.parentElement) {
         const found = all(box, selector);
         if (found.length === 1) return found[0];
-        if (found.length) {
-          // Several fields share this box. Dropdowns can hold two controls: prefer the one that is seen.
-          const shown = found.filter(visible);
-          if (shown.length === 1) return shown[0];
-          const t = text.getBoundingClientRect();
-          const near = shown.map(el => ({ el, r: el.getBoundingClientRect() })).filter(({ r }) => field.kind === "check"
-            ? Math.abs((r.top + r.bottom) - (t.top + t.bottom)) < 20 && Math.min(Math.abs(r.left - t.right), Math.abs(t.left - r.right)) < 30
-            : r.top >= t.top + 5 && r.top - t.bottom < 30 && r.left < t.right && r.right > t.left);
-          return near.length === 1 ? near[0].el : null;
-        }
+        if (found.length) break;
       }
     }
     return null;
@@ -86,90 +76,139 @@
     enter(el);
     el.select?.();
     // Behaves like typing, so masks and number fields accept it
-    document.execCommand("insertText", false, text);
-    if (el.value === text || clean(el.value).replaceAll(",", "") === clean(text)) return;
+    document.execCommand(text ? "insertText" : "delete", false, text);
+    if (el.value === text || (text && clean(el.value).replaceAll(",", "") === clean(text))) return;
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, text);
-    fire(el, "input", InputEvent, { data: text, inputType: "insertText" });
+    fire(el, "input", InputEvent, { data: text || null, inputType: text ? "insertText" : "deleteContentBackward" });
   }
 
   const editable = el => el.matches("input, textarea") && !el.readOnly;
   const locked = el => el.disabled || el.getAttribute("aria-disabled") === "true";
-  // What a dropdown shows as chosen may be beside its input, never as far as the next field
-  const shown = el => [el.value, el.textContent, el.parentElement?.textContent].map(clean);
-
-  async function choose(el, value) {
-    if (el.matches("select")) {
-      const same = [...el.options].filter(o => clean(o.text) === clean(value));
-      if (same.length !== 1) return "אין ברשימה ערך זהה";
-      el.value = same[0].value;
-      fire(el, "input"); fire(el, "change");
-      return "";
-    }
-    const before = new Set(all(document, "[role=option]").filter(visible));
-    const options = () => {
-      const list = document.getElementById(el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "");
-      return all(list ?? document, "[role=option]").filter(o => visible(o) && (list || !before.has(o)));
-    };
-    enter(el);
-    if (editable(el)) type(el, value); else press(el);
-    if (!await until(() => options().length, 2500)) {
-      if (editable(el)) fire(el, "keydown", KeyboardEvent, { key: "ArrowDown", code: "ArrowDown", keyCode: 40 });
-      else if (el.parentElement) press(el.parentElement);
-      await until(() => options().length, 1500);
-    }
-    if (!editable(el)) {
-      // A search box inside the opened list
-      const panel = options()[0]?.closest("[role=listbox]")?.parentElement?.parentElement;
-      const search = panel && !panel.contains(el) && all(panel, "input").find(i => visible(i) && editable(i));
-      if (search) type(search, value);
-    }
-    const same = () => options().filter(o => clean(o.textContent) === clean(value) || clean(o.getAttribute("aria-label")) === clean(value));
-    await until(() => same().length, 2500);
-    await sleep(300); // the list may still be filtering
-    const found = same();
-    if (found.length !== 1) {
-      const near = options().map(o => o.textContent.trim()).filter(t => clean(t).includes(clean(value))).slice(0, 4);
-      if (editable(el)) type(el, "");
-      leave(el);
-      fire(document.body, "mousedown", MouseEvent);
-      if (found.length > 1) return "יש כמה ערכים זהים ברשימה";
-      return near.length ? "אין ערך זהה. דומים: " + near.join(", ") : "הערך לא נמצא ברשימה";
-    }
-    press(found[0]);
-    return await until(() => shown(el).includes(clean(value)), 1500) ? "" : "לא ברור אם הבחירה נקלטה";
+  const valueOf = el => (el.matches("input, textarea") ? el.value : el.textContent).trim();
+  // The table's column filters hold options too
+  const options = () => all(document, "[role=option]").filter(o => visible(o) && !o.closest("thead"));
+  async function closeLists() {
+    if (options().length) fire(document.body, "mousedown", MouseEvent);
+    await until(() => !options().length, 2000); // all the form's lists share one id, so an old one must be gone first
   }
 
+  // code: choose by the number in parentheses instead of by the text
+  async function choose(el, value, code = false) {
+    await closeLists();
+    enter(el);
+    if (editable(el)) type(el, value); else press(el);
+    const find = () => {
+      const list = options();
+      if (code) return list.filter(o => o.textContent.trim().endsWith(`(${value})`));
+      const exact = list.filter(o => clean(o.textContent) === clean(value));
+      return exact.length ? exact : list.filter(o => bare(o.textContent) === clean(value));
+    };
+    await until(() => find().length, 6000);
+    await sleep(300); // the list may still be filtering
+    const found = find();
+    if (found.length !== 1) {
+      const near = (found.length ? found : options().filter(o => clean(o.textContent).includes(clean(value)))).map(o => o.textContent.trim()).slice(0, 4);
+      if (editable(el)) type(el, "");
+      leave(el);
+      await closeLists();
+      if (found.length) return "יש כמה מתאימים, צריך לכתוב כולל המספר: " + near.join(", ");
+      return near.length ? "אין ערך זהה. דומים: " + near.join(", ") : "הערך לא נמצא ברשימה";
+    }
+    const text = clean(found[0].textContent);
+    press(found[0]);
+    const taken = () => [text, bare(text)].includes(clean(valueOf(el)));
+    await until(taken, 1500);
+    leave(el);
+    await closeLists();
+    return taken() ? "" : "הבחירה לא נקלטה";
+  }
+
+  async function empty(el) {
+    if (!valueOf(el).replace(/\u00a0|\u200b/g, "")) return "";
+    if (editable(el)) { type(el, ""); leave(el); await closeLists(); }
+    else { const clear = el.closest(".p-select")?.querySelector(".p-select-clear-icon"); if (clear) press(clear); }
+    return await until(() => !valueOf(el).replace(/\u00a0|\u200b/g, ""), 1500) ? "" : "השדה לא התרוקן";
+  }
+
+  // field.value "" empties the field
   async function fillOne(form, field) {
     const el = findControl(form, field);
     if (!el) return "השדה לא נמצא בטופס";
     if (locked(el)) return "השדה נעול";
     el.scrollIntoView({ block: "center" });
     if (field.kind === "check") {
-      const checked = () => el.matches("input") ? el.checked : el.getAttribute("aria-checked") === "true";
-      if (checked() !== field.value) el.click();
-      await sleep(50);
-      return checked() === field.value ? "" : "הסימון לא נקלט";
+      if (el.checked !== field.value) el.click();
+      await sleep(80);
+      return el.checked === field.value ? "" : "הסימון לא נקלט";
     }
-    if (field.kind === "list") return choose(el, field.value);
+    if (field.value === "") return empty(el);
+    if (field.kind === "list") return clean(valueOf(el)) === clean(field.value) ? "" : choose(el, field.value);
     if (field.kind === "date") {
       const [y, m, d] = field.value.split("-");
-      if (el.type === "date") type(el, field.value); else type(el, `${d}/${m}/${y}`);
+      type(el, `${d}-${m}-${y}`);
       fire(el, "keydown", KeyboardEvent, { key: "Tab", code: "Tab", keyCode: 9 }); // closes the calendar
       leave(el);
-      await sleep(150);
-      const now = el.value.match(/\d+/g)?.map(Number).join("-");
-      const good = el.type === "date" ? el.value === field.value : [`${+d}-${+m}-${+y}`, `${+d}-${+m}-${+y % 100}`].includes(now);
-      return good ? "" : "התאריך לא נקלט";
+      await sleep(200);
+      return el.value.match(/\d+/g)?.map(Number).join("-") === `${+d}-${+m}-${+y}` ? "" : "התאריך לא נקלט";
     }
     type(el, field.value);
     leave(el);
-    await sleep(80);
+    await sleep(100);
     const number = text => Number(text.replace(/[^\d.-]/g, "") || NaN);
     const good = field.number ? number(el.value) === Number(field.value) : el.value.replace(/\r/g, "").trim() === field.value;
     return good ? "" : "הערך לא נקלט";
   }
 
+  async function fillAll(title, fields, step) {
+    const problems = [];
+    for (const field of fields) {
+      const form = dialog(title);
+      if (stopped() || !form) break;
+      step(field.label);
+      let error;
+      try { error = await fillOne(form, field); } catch (e) { console.warn("fibonacci-updater:", e); error = "המילוי נכשל"; }
+      if (error) problems.push(`${field.label}: ${error}`);
+    }
+    if (stopped() || !dialog(title)) problems.push("המילוי הופסק באמצע");
+    return problems;
+  }
+
+  const CANNOT = "אי אפשר לשמור.";
+  // Presses save once and waits for the form to close. Returns an error or "".
+  async function save(title) {
+    const button = () => withText(dialog(title) ?? document.createElement("i"), "שמור").map(el => el.closest("button")).find(Boolean);
+    if (!button()) return "כפתור \"שמור\" לא נמצא";
+    if (!await until(() => button() && !locked(button()), 3000)) {
+      const why = all(dialog(title) ?? document.body, "*").find(el => !el.children.length && el.textContent.trim().startsWith("יש למלא"));
+      return CANNOT + " " + (why?.textContent.trim() ?? "");
+    }
+    button().click();
+    if (await until(() => !dialog(title), 30000)) return "";
+    const alerts = all(document, "[role=alert]").filter(visible).map(el => el.textContent.trim()).join(" | ").slice(0, 300);
+    return "הטופס לא נסגר אחרי השמירה. " + alerts;
+  }
+
+  // Reading only. The same data the page itself shows, with the user's own sign-in.
+  async function read(path, params) {
+    const response = await fetch(`${location.origin}/api/${path}?${new URLSearchParams(params)}`);
+    if (!response.ok) throw new Error(path + " " + response.status);
+    return (await response.json()).rows;
+  }
+  const newest = take => read("investment-portfolios", { sortBy: "id", sortOrder: "desc", take, skip: 0 });
+
+  // Other rows are saved at the same moment, so the newest portfolio may be theirs: go by name and client too
+  async function findCode(last, name, client) {
+    for (let i = 0; i < 12; i++) {
+      const mine = (await newest(50)).filter(p => p.id > last && clean(p.portfolioName) === clean(name) && p.groupAccountId === client);
+      if (mine.length) return mine.length === 1 ? mine[0].id : 0;
+      await sleep(1000);
+    }
+    return 0;
+  }
+
+  let say = () => {};
+  const stopped = () => !document.getElementById("portfolio-fill");
   function panel() {
     document.getElementById("portfolio-fill")?.remove();
     const host = document.createElement("div");
@@ -181,40 +220,13 @@
     root.innerHTML = `<style>
       div{direction:rtl;width:min(440px,90vw);max-height:45vh;overflow:auto;padding:14px 18px;font:15px/1.5 "Segoe UI",Arial,sans-serif;color:#22282b;background:#fff;border:2px solid #117865;border-radius:8px;box-shadow:0 6px 24px rgb(0 0 0/.3)}
       ul{margin:6px 0;padding-inline-start:20px} button{float:left;font:inherit;border:0;background:none;cursor:pointer}
-      </style><div role="status"><button aria-label="סגירה">×</button><b></b><ul></ul></div>`;
+      </style><div role="status"><button aria-label="עצירה וסגירה">×</button><b></b><ul></ul></div>`;
     root.querySelector("button").onclick = () => host.remove();
     document.documentElement.append(host);
-    return (title, lines = []) => {
+    say = (title, lines = []) => {
       root.querySelector("b").textContent = title;
       root.querySelector("ul").replaceChildren(...lines.map(text => Object.assign(document.createElement("li"), { textContent: text })));
     };
-  }
-
-  function saveButton(form) {
-    for (let box = form; box; box = box.parentElement) {
-      const found = [...new Set(withText(box, "שמור").map(el => el.closest("button, [role=button]")).filter(Boolean))];
-      if (found.length) return found.length === 1 ? found[0] : null;
-    }
-    return null;
-  }
-
-  const alerts = () => all(document, "[role=alert], [role=status], [aria-live]").filter(visible).map(el => el.textContent.trim()).filter(Boolean);
-
-  // Presses save once and waits for the form to close
-  async function save(form) {
-    const button = saveButton(form);
-    if (!button) return { error: "כפתור \"שמור\" לא נמצא" };
-    if (!await until(() => !locked(button), 2000)) return { error: "כפתור \"שמור\" לא פעיל" };
-    const before = new Set(alerts());
-    const seen = new Set();
-    const look = () => alerts().forEach(text => { if (!before.has(text)) seen.add(text); });
-    button.click();
-    const closed = await until(() => { look(); return !findForm(); }, 30000);
-    await until(() => { look(); return seen.size; }, 1500);
-    const text = [...seen].join(" | ").slice(0, 300);
-    if (!closed) return { error: "הטופס לא נסגר אחרי השמירה. " + text };
-    if (/שגיאה|נכשל|error|failed/i.test(text)) return { error: text };
-    return { text };
   }
 
   // The round + is an icon with no text: the leftmost button on the line of the page's tabs
@@ -223,172 +235,159 @@
     for (const tab of withText(document.body, "הגדרת תיקים")) {
       const inLine = el => Math.abs(middle(el) - middle(tab)) < 12;
       if (!withText(document.body, "תנועות").some(inLine)) continue; // the same words are also in the path above
-      const icons = all(document, "button, [role=button]").filter(el => visible(el) && inLine(el) && !clean(el.textContent));
+      const icons = all(document, "button").filter(el => visible(el) && inLine(el) && !clean(el.textContent));
       if (icons.length) return icons.reduce((a, b) => a.getBoundingClientRect().left < b.getBoundingClientRect().left ? a : b);
     }
     return null;
   }
 
-  // The table under the tabs, as [{ code, name, client }] in the order shown, or null
-  function portfolios() {
-    for (const text of withText(document.body, "קוד תיק")) {
-      const row = text.closest("tr, [role=row]");
-      if (!row) continue;
-      const heads = [...row.children];
-      const at = label => heads.findIndex(head => withText(head, label).length || clean(head.textContent) === clean(label));
-      const code = at("קוד תיק"), name = at("שם התיק"), client = at("שם לקוח");
-      if (code < 0 || name < 0 || client < 0) continue;
-      const list = all(document, "tr, [role=row]").filter(r => r !== row && r.children.length === heads.length)
-        .map(r => ({ code: Number(r.children[code].textContent.trim() || NaN), name: clean(r.children[name].textContent), client: clean(r.children[client].textContent) }))
-        .filter(p => Number.isInteger(p.code));
-      return { header: text, list };
-    }
-    return null;
-  }
-  const newestFirst = list => list.length > 1 && list[0].code > list.at(-1).code && list.every((p, i) => !i || p.code <= list[i - 1].code);
-
-  // Presses the "קוד תיק" heading until the newest portfolio is on top
-  async function sortByCode() {
-    if (!await until(() => portfolios()?.list.length, 15000)) return false;
-    for (let i = 0; i < 4; i++) {
-      if (newestFirst(portfolios()?.list ?? [])) return true;
-      const order = () => portfolios()?.list.map(p => p.code).join();
-      const before = order();
-      portfolios()?.header.click();
-      await until(() => order() && order() !== before, 4000);
-      await sleep(300);
-    }
-    return newestFirst(portfolios()?.list ?? []);
+  async function openCopy() {
+    const item = () => all(document, "[role=menuitem]").find(el => visible(el) && clean(el.textContent) === clean(COPY));
+    const plus = await until(plusButton, 20000);
+    if (!plus) return false;
+    press(plus);
+    if (!await until(item, 4000)) return false;
+    (item().querySelector("a") ?? item()).click();
+    return until(() => dialog(COPY), 6000);
   }
 
-  // Other rows are saved at the same moment, so the top line may be theirs: go by name and client too
-  async function readCode(name, client, last) {
-    const mine = () => (portfolios()?.list ?? []).filter(p => p.code > last && p.name === clean(name) && p.client === clean(client));
-    if (!await until(() => mine().length, 8000)) {
-      await sortByCode();
-      await until(() => mine().length, 4000);
+  const value = (row, label) => row.values.find(v => v.label === label).value;
+  const clientIn = (title, label) => Number(valueOf(findControl(dialog(title), { label, kind: "list" })).match(/\((\d+)\)$/)?.[1]);
+
+  // Fills and saves a form that makes a new portfolio. Returns { code } or a result for the row.
+  async function make(row, title, fields, clientLabel) {
+    const step = text => say(`שורה ${row.row}: ${text}`);
+    const problems = await fillAll(title, fields, step);
+    const client = problems.length ? 0 : clientIn(title, clientLabel);
+    if (!problems.length && !client) problems.push("מספר הלקוח לא זוהה");
+    if (problems.length) {
+      say(`שורה ${row.row}: לא נשמר.`, problems);
+      return { state: "check", text: "לא נשמר. " + problems.join("; ") };
     }
-    const codes = new Set(mine().map(p => p.code));
-    return codes.size === 1 ? String([...codes][0]) : "";
+    const last = (await newest(1))[0].id; // before saving, so an older portfolio is never taken for the new one
+    step("שומר");
+    const error = await save(title);
+    const code = await findCode(last, value(row, "שם התיק"), client).catch(() => 0);
+    if (code) return { code };
+    const text = error || "נשמר, אבל קוד התיק לא זוהה בוודאות";
+    say(`שורה ${row.row}: ${text}`);
+    return { state: error ? "check" : "saved", text };
   }
 
-  // The + opens a menu, and "הוסף תיק" in it opens the empty form
-  async function openForm(say, stopped, title) {
-    const item = () => withText(document.body, "הוסף תיק")[0];
-    const plus = await until(plusButton, 15000);
-    if (!findForm() && plus) {
-      if (!item()) press(plus);
-      await until(() => item() || findForm(), 4000);
-      if (!findForm()) item()?.click();
-    }
-    if (!await until(findForm, 6000)) {
-      tellExtension({ type: "front" });
-      say(title + `לחצו על + ואז על "הוסף תיק".`);
-      if (!await until(() => stopped() || findForm(), 60000) || !findForm()) return false;
-    }
-    await sleep(400); // the opening animation
-    return true;
+  async function create(row) {
+    if (!await until(() => dialog(NEW), 25000)) return { state: null, text: "הטופס לא נפתח" };
+    await sleep(500); // the opening animation
+    const made = await make(row, NEW, row.values, "לקוח");
+    return made.code ? { state: "saved", number: String(made.code) } : made;
   }
 
-  // Every value of one dropdown. Long lists draw only the part in view, so scroll through it.
+  async function copy(row) {
+    if (!await openCopy()) return { state: null, text: "חלון ההעתקה לא נפתח" };
+    await sleep(500);
+    say(`שורה ${row.row}: בוחר את תיק ${row.source}`);
+    const error = await choose(findControl(dialog(COPY), { label: "תיק קיים", kind: "list" }), row.source, true);
+    if (error) { say(`שורה ${row.row}: תיק ${row.source} לא נמצא. לא נוצר כלום.`); return { state: null, text: `תיק ${row.source} לא נמצא` }; }
+    const made = await make(row, COPY, [
+      { label: "ללקוח", kind: "list", value: value(row, "לקוח") },
+      { label: "שם תיק חדש", kind: "text", value: value(row, "שם התיק") },
+    ], "ללקוח");
+    return made.code ? { copied: made.code } : made;
+  }
+
+  // The copy already exists here, with the details of the other client. Every result says so until they are gone.
+  async function edit(row, code) {
+    const title = EDIT(code), number = String(code);
+    const failed = text => ({ state: "check", number, text: `התיק נוצר כהעתק ועוד יש בו פרטים מתיק ${row.source}. ${text}` });
+    const name = () => { const form = dialog(title); return form && findControl(form, { label: "שם התיק", kind: "text" }); };
+    if (!await until(() => clean(name()?.value) === clean(value(row, "שם התיק")), 25000)) return failed("הוא לא נפתח לעריכה");
+    await sleep(800);
+    const given = new Set(row.values.map(v => v.label));
+    const clear = Object.keys(PERSONAL).filter(label => !given.has(label))
+      .map(label => ({ label, value: "", kind: "text" }));
+    const problems = await fillAll(title, [...clear, ...row.values.filter(v => v.label !== "שם התיק")], text => say(`תיק ${code}: ${text}`));
+    if (problems.length) { say(`תיק ${code} עוד לא עודכן. צריך להשלים ולשמור:`, problems); return failed(problems.join("; ")); }
+    say(`תיק ${code}: שומר`);
+    const error = await save(title);
+    // Save also stays off when the copy already matches the row. The check below decides.
+    if (error && error.trim() !== CANNOT) { say(`תיק ${code}: ${error}`); return failed(error); }
+    const saved = (await newest(200)).find(p => p.id === code);
+    if (!saved) return { state: "check", number, text: "העדכון נשמר, אבל לא הצלחנו לוודא שפרטי התיק המקורי נמחקו" };
+    const left = clear.filter(({ label }) => { const v = saved[PERSONAL[label]]; return v && Number(v) !== 0; }).map(f => f.label);
+    if (left.length) { say(`תיק ${code}: נשארו פרטים מתיק ${row.source}:`, left); return failed("לא נמחקו: " + left.join(", ")); }
+    return { state: "saved", number };
+  }
+
+  // Every value of one dropdown. Long lists may draw only the part in view, so scroll through it.
   async function readList(form, field) {
     const el = findControl(form, field);
     if (!el || locked(el)) return [];
-    if (el.matches("select")) return [...el.options].map(o => o.text.trim()).filter(Boolean);
     el.scrollIntoView({ block: "center" });
-    const before = new Set(all(document, "[role=option]").filter(visible));
-    const options = () => all(document, "[role=option]").filter(o => visible(o) && !before.has(o));
-    const r = el.getBoundingClientRect();
-    // The arrow touches the field. The + beside it, which adds a value to the system, does not and must not be pressed.
-    const arrow = all(form, "button, [role=button]").find(b => {
-      const t = b.getBoundingClientRect();
-      return visible(b) && !el.contains(b) && Math.abs(t.top - r.top) < 6 && Math.abs(t.right - r.left) < 4;
-    });
+    await closeLists();
     enter(el);
-    press(editable(el) && arrow ? arrow : el);
+    // Only the field's own arrow. The + beside it adds a value to the system and must not be pressed.
+    press(el.closest(".p-autocomplete")?.querySelector(".p-autocomplete-dropdown") ?? el);
     if (!await until(() => options().length, 5000)) return [];
     await sleep(300);
-    let box = options()[0].parentElement;
-    while (box && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
     const found = new Set();
     const take = () => options().forEach(o => { const text = o.textContent.trim(); if (text) found.add(text); });
     take();
-    for (let i = 0; box && i < 3000; i++) {
-      const top = box.scrollTop, count = found.size;
+    let box = options()[0].parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    for (let i = 0; box && i < 500; i++) {
+      const top = box.scrollTop;
       box.scrollTop = top + box.clientHeight * 0.8;
-      await sleep(80);
+      await sleep(60);
       take();
-      if (box.scrollTop > top || found.size > count) continue;
-      await sleep(600); // the end, unless more values are on their way
-      take();
-      if (found.size === count && box.scrollHeight <= box.scrollTop + box.clientHeight + 4) break;
+      if (box.scrollTop <= top) break;
     }
     leave(el);
-    fire(document.body, "mousedown", MouseEvent);
-    if (options().length) press(editable(el) && arrow ? arrow : el);
-    await until(() => !options().length, 1500);
+    await closeLists();
     return [...found];
   }
 
-  globalThis.startLists = async (fields, siteTab) => {
-    const say = panel();
-    const stopped = () => !document.getElementById("portfolio-fill");
-    const lists = {};
-    try {
-      if (await openForm(say, stopped, "")) {
-        for (const field of fields) {
-          if (stopped() || !findForm()) break;
-          say("קורא את הרשימה: " + field.label);
-          const list = await readList(findForm(), field);
-          if (list.length) lists[field.label] = list;
-        }
+  async function lists(fields) {
+    const result = {};
+    say("קורא את רשימת הלקוחות");
+    const clients = [];
+    for (;;) { // only the name and number are kept
+      const page = await read("group-accounts", { take: 1000, skip: clients.length });
+      clients.push(...page.map(c => `${String(c.accountName).trim()} (${c.id})`));
+      if (page.length < 1000) break;
+    }
+    if (clients.length) result["לקוח"] = [...new Set(clients)].sort((a, b) => a.localeCompare(b, "he"));
+    if (await until(() => dialog(NEW), 25000)) {
+      await sleep(500);
+      for (const field of fields.filter(f => f.label !== "לקוח")) {
+        if (stopped() || !dialog(NEW)) break;
+        say("קורא את הרשימה: " + field.label);
+        const list = await readList(dialog(NEW), field);
+        if (list.length) result[field.label] = list;
       }
-    } catch (e) { console.warn("portfolio-fill:", e); }
+    }
     say("הקריאה הסתיימה. לא נשמר כלום.");
-    tellExtension({ type: "report", siteTab, report: { type: "lists", lists } });
-  };
-
-  async function work({ values, row }) {
-    const say = panel();
-    const stopped = () => !document.getElementById("portfolio-fill");
-    const title = `שורה ${row}: `;
-    say(title + "ממיין לפי קוד תיק");
-    const last = await sortByCode() ? portfolios().list[0].code : null;
-
-    say(title + "פותח טופס");
-    if (!await openForm(say, stopped, title)) {
-      say(title + "הטופס לא נפתח, ולכן לא נשלח כלום.");
-      return { state: null, text: "הטופס לא נפתח" };
-    }
-
-    const problems = [];
-    for (const field of values) {
-      if (stopped() || !findForm()) break;
-      say(title + field.label);
-      let error;
-      try { error = await fillOne(findForm(), field); } catch (e) { console.warn("portfolio-fill:", e); error = "המילוי נכשל"; }
-      if (error) problems.push(`${field.label}: ${error}`);
-    }
-    if (stopped() || !findForm()) problems.push("המילוי הופסק באמצע");
-    if (problems.length) {
-      say(title + "לא נשמר. צריך להשלים ידנית:", problems);
-      return { state: "check", text: "לא נשמר. " + problems.join("; ") };
-    }
-
-    say(title + "שומר");
-    const { error } = await save(findForm());
-    if (error) { say(title + "השמירה לא אושרה.", [error]); return { state: "check", text: error }; }
-    say(title + "נשמר. מחפש את קוד התיק");
-    const value = label => values.find(v => v.label === label).value;
-    const number = last === null ? "" : await readCode(value("שם התיק"), value("לקוח"), last);
-    say(title + (number ? `נשמר. קוד תיק ${number}` : "נשמר, אבל קוד התיק לא זוהה בוודאות."));
-    return { state: "saved", number, text: number ? "" : "נשמר, אבל קוד התיק לא זוהה בוודאות" };
+    return result;
   }
 
-  globalThis.startPortfolio = async (row, siteTab) => {
-    let result;
-    try { result = await work(row); }
-    catch (e) { console.warn("portfolio-fill:", e); result = { state: "check", text: "התהליך נכשל באמצע" }; }
-    tellExtension({ type: "report", siteTab, report: { type: "row", id: row.id, ...result } });
+  globalThis.startJob = async (job, siteTab) => {
+    panel();
+    const { row, code, fields } = job;
+    if (fields) {
+      let found = {};
+      try { found = await lists(fields); } catch (e) { console.warn("fibonacci-updater:", e); say("הקריאה נכשלה. בדקו שאתם מחוברים למערכת."); }
+      return tell({ type: "report", siteTab, report: { type: "lists", lists: found } });
+    }
+    let result, ready = false;
+    try {
+      if (!code) await newest(1); // signed in, and the code will be readable. Until here nothing was sent.
+      ready = true;
+      result = code ? await edit(row, code) : row.source ? await copy(row) : await create(row);
+    } catch (e) {
+      console.warn("fibonacci-updater:", e);
+      result = ready ? { state: "check", number: code ? String(code) : undefined, text: "התהליך נכשל באמצע" }
+        : { state: null, text: "אין גישה לנתוני המערכת. בדקו שאתם מחוברים" };
+    }
+    if (result.copied) { say(`נוצר תיק ${result.copied}. פותח אותו לעריכה`); return tell({ type: "copied", siteTab, row, code: result.copied }); }
+    if (result.state === "saved" && result.number) say(`נשמר. קוד תיק ${result.number}`);
+    tell({ type: "report", siteTab, report: { type: "row", id: row.id, ...result } });
   };
 })();

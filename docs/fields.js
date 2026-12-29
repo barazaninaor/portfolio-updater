@@ -1,12 +1,15 @@
 "use strict";
 // label: the exact label in the system's form (without the asterisk). It is how fill.js finds the field.
 // kind: text, long, date, list (a dropdown in the system) or check.
+// With a number in SOURCE the row copies that portfolio, and only the fields marked "always" are required.
+const SOURCE = "העתקה מתיק";
 const FIELDS = [
-  { label: "לקוח", kind: "list", required: true },
-  { label: "שם התיק", kind: "text", required: true },
+  { label: SOURCE, kind: "source" },
+  { label: "לקוח", kind: "list", required: true, always: true },
+  { label: "שם התיק", kind: "text", required: true, always: true },
   { label: "יצרן", kind: "list", required: true },
   { label: "קטגורית השקעה", kind: "list", required: true },
-  { label: "תאריך פתיחה", kind: "date", required: true },
+  { label: "תאריך פתיחה", kind: "date", required: true, always: true },
   { label: "מטבע", kind: "list", required: true },
   { label: "השקעה ראשונית", kind: "text", number: true },
   { label: "מדיניות השקעה", kind: "list" },
@@ -40,4 +43,11 @@ const FIELDS = [
   { label: "סחיר", kind: "check", extra: true },
   { label: "פורטפוליו סינטטי", kind: "check", extra: true },
   { label: "תיק אחוזוני", kind: "check", extra: true },
+  { label: "תשואה", kind: "check", extra: true, on: true },
+  { label: "190", kind: "check", extra: true },
+  { label: "עמלות לקבל", kind: "check", extra: true },
+  { label: "חלוקות", kind: "check", extra: true },
+  { label: "הוסף תיק לדוח", kind: "check", extra: true, on: true },
+  { label: "סנכרן נכסים לתיק", kind: "check", extra: true },
+  { label: "חיוב עמלות שירות", kind: "check", extra: true, on: true },
 ];

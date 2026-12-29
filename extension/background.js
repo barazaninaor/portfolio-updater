@@ -7,27 +7,40 @@ const report = (siteTab, message) => chrome.tabs.sendMessage(siteTab, message).c
 // Tabs still at work, by "job<tab id>". Kept in session storage because Chrome may stop this script in between.
 const key = tabId => "job" + tabId;
 
-async function loaded(tabId) {
+// The system opens its forms by address: no number for a new portfolio, a number to edit one
+async function address(form, code) {
+  const { url } = await chrome.storage.local.get("url");
+  const result = new URL(url);
+  result.searchParams.delete("dialog");
+  result.searchParams.delete("dialogItemId");
+  if (form) result.searchParams.set("dialog", "investment-portfolios");
+  if (code) result.searchParams.set("dialogItemId", code);
+  return result.href;
+}
+
+async function loaded(tabId, code) {
   for (let i = 0; i < 240; i++) {
-    if ((await chrome.tabs.get(tabId)).status === "complete") return;
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.status === "complete" && (!code || new URL(tab.url).searchParams.get("dialogItemId") === String(code))) return;
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   throw new Error("The system did not load");
 }
 
-// job: { row } to create a portfolio, or { fields } to read the values of these dropdowns
-async function start(tabId, { row, fields }, siteTab) {
-  await chrome.storage.session.set({ [key(tabId)]: { id: row?.id, siteTab } });
+// job: { row } to create a portfolio, { row, code } to edit the copy made for it, { fields } to read the lists
+async function start(tabId, job, siteTab) {
+  const { row, code } = job;
+  await chrome.storage.session.set({ [key(tabId)]: { id: row?.id, code, siteTab } });
   try {
-    await loaded(tabId);
+    await loaded(tabId, code);
     const target = { tabId };
     await chrome.scripting.executeScript({ target, files: ["fill.js"] });
-    await chrome.scripting.executeScript({ target, func: (r, f, s) => { if (r) startPortfolio(r, s); else startLists(f, s); }, args: [row ?? null, fields ?? null, siteTab] });
+    await chrome.scripting.executeScript({ target, func: (j, s) => { startJob(j, s); }, args: [job, siteTab] });
   } catch (error) {
     console.warn(error);
     await chrome.storage.session.remove(key(tabId));
-    const text = "לא הצלחנו להגיע למערכת. בדקו שאתם מחוברים.";
-    report(siteTab, row ? { type: "row", id: row.id, state: null, text } : { type: "message", text, bad: true });
+    const text = code ? "התיק נוצר כהעתק, אבל לא נפתח לעריכה" : "לא הצלחנו להגיע למערכת. בדקו שאתם מחוברים.";
+    report(siteTab, row ? { type: "row", id: row.id, state: code ? "check" : null, number: code && String(code), text } : { type: "message", text, bad: true });
   }
 }
 
@@ -40,29 +53,38 @@ async function open(jobs, siteTab) {
     chrome.runtime.openOptionsPage();
     return "צריך לאשר לתוסף גישה למערכת, בדף שנפתח.";
   }
-  const { tabs } = await chrome.windows.create({ url: jobs.map(() => url), state: "maximized" });
+  const urls = await Promise.all(jobs.map(job => address(!job.row?.source)));
+  const { tabs } = await chrome.windows.create({ url: urls, state: "maximized" });
   jobs.forEach((job, i) => start(tabs[i].id, job, siteTab));
   return "";
 }
 
+async function edit(tabId, { row, code, siteTab }) {
+  // Known to the site from this moment, whatever happens next
+  report(siteTab, { type: "row", id: row.id, state: "working", number: String(code) });
+  await chrome.tabs.update(tabId, { url: await address(true, code) });
+  await start(tabId, { row, code }, siteTab);
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (!sender.tab) return false;
   if (message.type === "fill" || message.type === "lists") {
-    if (!sender.tab || !sender.url?.startsWith(SITE)) return false;
+    if (!sender.url?.startsWith(SITE)) return false;
     const jobs = message.type === "fill" ? message.rows.map(row => ({ row })) : [{ fields: message.fields }];
     open(jobs, sender.tab.id).then(respond, error => { console.warn(error); respond("פתיחת הלשוניות נכשלה."); });
     return true;
   }
   // Chrome does not draw hidden tabs, so a tab that is stuck asks to be shown for a moment
   if (message.type === "front") chrome.tabs.update(sender.tab.id, { active: true }).catch(() => {});
+  if (message.type === "copied") edit(sender.tab.id, message);
   if (message.type === "report") {
     chrome.storage.session.remove(key(sender.tab.id)).then(() => {
-      const { lists } = message.report;
-      if (lists && Object.keys(lists).length) {
-        chrome.storage.local.set({ lists });
-        chrome.tabs.remove(sender.tab.id).catch(() => {}); // closes the empty form without saving
-      }
+      const { lists, state, number } = message.report;
+      const read = lists && Object.keys(lists).length;
+      if (read) chrome.storage.local.set({ lists });
       report(message.siteTab, message.report);
-      if (message.report.number) chrome.tabs.remove(sender.tab.id).catch(() => {}); // nothing left to do there
+      // Nothing left to do there. A tab that needs a look stays open.
+      if (read || (state === "saved" && number)) chrome.tabs.remove(sender.tab.id).catch(() => {});
     });
   }
   return false;
@@ -72,6 +94,6 @@ chrome.tabs.onRemoved.addListener(async tabId => {
   const { [key(tabId)]: job } = await chrome.storage.session.get(key(tabId));
   if (!job) return;
   await chrome.storage.session.remove(key(tabId));
-  const text = "הלשונית נסגרה באמצע";
-  report(job.siteTab, job.id ? { type: "row", id: job.id, state: "check", text } : { type: "message", text, bad: true });
+  const text = job.code ? "הלשונית נסגרה לפני שההעתק עודכן, ונשארו בו פרטים מהתיק המקורי" : "הלשונית נסגרה באמצע";
+  report(job.siteTab, job.id ? { type: "row", id: job.id, state: "check", number: job.code && String(job.code), text } : { type: "message", text, bad: true });
 });
