@@ -9,6 +9,7 @@ const Theme = (() => {
     { id: "terminal", label: "טרמינל", colors: ["#050505", "#ff9f1c", "#4dd0ff"] },
     { id: "neon", label: "ניאון", colors: ["#160a2c", "#ff2e97", "#29e7ff"] },
     { id: "gold", label: "זהב", colors: ["#0f0e0b", "#d4af37", "#f3ead2"] },
+    { id: "blossom", label: "פריחה", colors: ["#fce4ee", "#bfe6c8", "#d9c8f0"] },
   ];
   function current() {
     try { return LIST.find(t => t.id === localStorage.getItem(KEY))?.id ?? "metal"; } catch { return "metal"; }
