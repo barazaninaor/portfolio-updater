@@ -6,13 +6,17 @@
   chrome.runtime.onMessage.addListener(message => { post(message); });
   window.addEventListener("message", async e => {
     if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "site") return;
-    if (e.data.type === "hello") post({ type: "ready" });
-    if (e.data.type !== "fill") return;
+    if (e.data.type === "hello") {
+      post({ type: "ready" });
+      const { lists } = await chrome.storage.local.get("lists");
+      if (lists) post({ type: "lists", lists, stored: true });
+    }
+    if (!["fill", "lists"].includes(e.data.type)) return;
     let error;
-    try { error = await chrome.runtime.sendMessage({ type: "fill", rows: e.data.rows }); }
+    try { error = await chrome.runtime.sendMessage({ type: e.data.type, rows: e.data.rows, fields: e.data.fields }); }
     catch { error = "התוסף עודכן. צריך לרענן את הדף."; }
     if (!error) return;
-    for (const { id } of e.data.rows) post({ type: "row", id, state: null });
+    for (const { id } of e.data.rows ?? []) post({ type: "row", id, state: null });
     post({ type: "message", text: error, bad: true });
   });
 })();

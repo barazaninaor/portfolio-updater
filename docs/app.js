@@ -5,6 +5,7 @@ const TAG = "fibonacci-updater";
 const $ = id => document.getElementById(id);
 const added = new Set(); // labels of the optional columns now shown
 let rows = [];
+let lists = {}; // label -> the values the system offers, once the extension has read them
 let extension = false;
 let batch = []; // the rows of the last sending
 
@@ -30,7 +31,10 @@ function cell(row, r, field, c) {
   if (field.kind === "check") { input.type = "checkbox"; input.checked = row[field.label]; }
   else input.value = row[field.label];
   if (field.number) input.inputMode = "decimal";
-  if (field.kind === "list") input.title = "לכתוב בדיוק כמו ברשימה במערכת";
+  if (field.kind === "list") {
+    if (lists[field.label]) input.setAttribute("list", "list-" + field.label);
+    else input.title = "לכתוב בדיוק כמו ברשימה במערכת";
+  }
   input.disabled = Boolean(row.state);
   input.autocomplete = "off";
   input.setAttribute("aria-label", `${field.label}, שורה ${r + 1}`);
@@ -175,6 +179,8 @@ function paste(e, r, c) {
   say(bad.join("\n"), true);
 }
 
+const same = text => text.replace(/["'״׳“”’]/g, "").replace(/\s+/g, " ").trim().toLowerCase(); // as in fill.js
+
 function collect() {
   const result = [], errors = [];
   let first = null;
@@ -188,6 +194,7 @@ function collect() {
       if (input.validity.badInput) error = "התאריך לא מלא";
       else if (field.required && !value) error = "שדה חובה";
       else if (field.number && value && !/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(value)) error = "צריך להיות מספר";
+      else if (field.kind === "list" && value && lists[field.label] && !lists[field.label].some(v => same(v) === same(value))) error = `"${value}" לא קיים ברשימה`;
       input.toggleAttribute("aria-invalid", false);
       if (error) {
         input.setAttribute("aria-invalid", "true");
@@ -234,6 +241,18 @@ function summarize() {
 window.addEventListener("message", e => {
   if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "extension") return;
   if (e.data.type === "ready") extension = true;
+  if (e.data.type === "lists") {
+    lists = { ...e.data.lists };
+    $("lists").replaceChildren(...Object.entries(lists).map(([label, values]) => {
+      const list = document.createElement("datalist");
+      list.id = "list-" + label;
+      list.append(...values.map(value => Object.assign(document.createElement("option"), { value })));
+      return list;
+    }));
+    draw();
+    const missing = FIELDS.filter(f => f.kind === "list" && !lists[f.label]).map(f => f.label);
+    if (!e.data.stored) say(`נטענו ${lists["לקוח"]?.length ?? 0} לקוחות.` + (missing.length ? `\nלא נטענו: ${missing.join(", ")}.` : ""), !lists["לקוח"]);
+  }
   if (e.data.type === "message") say(e.data.text, Boolean(e.data.bad));
   if (e.data.type === "row") {
     const row = rows.find(x => x.id === e.data.id);
@@ -244,6 +263,12 @@ window.addEventListener("message", e => {
     draw();
     summarize();
   }
+});
+
+$("load").addEventListener("click", () => {
+  if (!extension) return say("טעינת הרשימות דורשת את התוסף, והוא לא מותקן בדפדפן הזה.", true);
+  say("קוראים את הרשימות מהמערכת…");
+  post({ type: "lists", fields: FIELDS.filter(f => f.kind === "list") });
 });
 
 const more = count => { for (let i = 0; i < count; i++) rows.push(emptyRow()); draw(); };

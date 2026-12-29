@@ -15,22 +15,24 @@ async function loaded(tabId) {
   throw new Error("The system did not load");
 }
 
-async function start(tabId, row, siteTab) {
-  await chrome.storage.session.set({ [key(tabId)]: { id: row.id, siteTab } });
+// job: { row } to create a portfolio, or { fields } to read the values of these dropdowns
+async function start(tabId, { row, fields }, siteTab) {
+  await chrome.storage.session.set({ [key(tabId)]: { id: row?.id, siteTab } });
   try {
     await loaded(tabId);
     const target = { tabId };
     await chrome.scripting.executeScript({ target, files: ["fill.js"] });
-    await chrome.scripting.executeScript({ target, func: (r, s) => { startPortfolio(r, s); }, args: [row, siteTab] });
+    await chrome.scripting.executeScript({ target, func: (r, f, s) => { if (r) startPortfolio(r, s); else startLists(f, s); }, args: [row ?? null, fields ?? null, siteTab] });
   } catch (error) {
     console.warn(error);
     await chrome.storage.session.remove(key(tabId));
-    report(siteTab, { type: "row", id: row.id, state: null, text: "לא הצלחנו להגיע למערכת. בדקו שאתם מחוברים." });
+    const text = "לא הצלחנו להגיע למערכת. בדקו שאתם מחוברים.";
+    report(siteTab, row ? { type: "row", id: row.id, state: null, text } : { type: "message", text, bad: true });
   }
 }
 
-// One tab for each row, all in a window of their own. Returns an error for the user, or "".
-async function fill(rows, siteTab) {
+// One tab for each job, all in a window of their own. Returns an error for the user, or "".
+async function open(jobs, siteTab) {
   const { url } = await chrome.storage.local.get("url");
   if (!url) { chrome.runtime.openOptionsPage(); return "קודם מגדירים את כתובת המערכת, בדף שנפתח."; }
   const { protocol, hostname } = new URL(url);
@@ -38,21 +40,27 @@ async function fill(rows, siteTab) {
     chrome.runtime.openOptionsPage();
     return "צריך לאשר לתוסף גישה למערכת, בדף שנפתח.";
   }
-  const { tabs } = await chrome.windows.create({ url: rows.map(() => url), state: "maximized" });
-  rows.forEach((row, i) => start(tabs[i].id, row, siteTab));
+  const { tabs } = await chrome.windows.create({ url: jobs.map(() => url), state: "maximized" });
+  jobs.forEach((job, i) => start(tabs[i].id, job, siteTab));
   return "";
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message.type === "fill") {
+  if (message.type === "fill" || message.type === "lists") {
     if (!sender.tab || !sender.url?.startsWith(SITE)) return false;
-    fill(message.rows, sender.tab.id).then(respond, error => { console.warn(error); respond("פתיחת הלשוניות נכשלה."); });
+    const jobs = message.type === "fill" ? message.rows.map(row => ({ row })) : [{ fields: message.fields }];
+    open(jobs, sender.tab.id).then(respond, error => { console.warn(error); respond("פתיחת הלשוניות נכשלה."); });
     return true;
   }
   // Chrome does not draw hidden tabs, so a tab that is stuck asks to be shown for a moment
   if (message.type === "front") chrome.tabs.update(sender.tab.id, { active: true }).catch(() => {});
   if (message.type === "report") {
     chrome.storage.session.remove(key(sender.tab.id)).then(() => {
+      const { lists } = message.report;
+      if (lists && Object.keys(lists).length) {
+        chrome.storage.local.set({ lists });
+        chrome.tabs.remove(sender.tab.id).catch(() => {}); // closes the empty form without saving
+      }
       report(message.siteTab, message.report);
       if (message.report.number) chrome.tabs.remove(sender.tab.id).catch(() => {}); // nothing left to do there
     });
@@ -64,5 +72,6 @@ chrome.tabs.onRemoved.addListener(async tabId => {
   const { [key(tabId)]: job } = await chrome.storage.session.get(key(tabId));
   if (!job) return;
   await chrome.storage.session.remove(key(tabId));
-  report(job.siteTab, { type: "row", id: job.id, state: "check", text: "הלשונית נסגרה באמצע" });
+  const text = "הלשונית נסגרה באמצע";
+  report(job.siteTab, job.id ? { type: "row", id: job.id, state: "check", text } : { type: "message", text, bad: true });
 });

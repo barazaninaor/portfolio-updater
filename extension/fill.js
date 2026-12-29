@@ -272,6 +272,82 @@
     return codes.size === 1 ? String([...codes][0]) : "";
   }
 
+  // The + opens a menu, and "הוסף תיק" in it opens the empty form
+  async function openForm(say, stopped, title) {
+    const item = () => withText(document.body, "הוסף תיק")[0];
+    const plus = await until(plusButton, 15000);
+    if (!findForm() && plus) {
+      if (!item()) press(plus);
+      await until(() => item() || findForm(), 4000);
+      if (!findForm()) item()?.click();
+    }
+    if (!await until(findForm, 6000)) {
+      tellExtension({ type: "front" });
+      say(title + `לחצו על + ואז על "הוסף תיק".`);
+      if (!await until(() => stopped() || findForm(), 60000) || !findForm()) return false;
+    }
+    await sleep(400); // the opening animation
+    return true;
+  }
+
+  // Every value of one dropdown. Long lists draw only the part in view, so scroll through it.
+  async function readList(form, field) {
+    const el = findControl(form, field);
+    if (!el || locked(el)) return [];
+    if (el.matches("select")) return [...el.options].map(o => o.text.trim()).filter(Boolean);
+    el.scrollIntoView({ block: "center" });
+    const before = new Set(all(document, "[role=option]").filter(visible));
+    const options = () => all(document, "[role=option]").filter(o => visible(o) && !before.has(o));
+    const r = el.getBoundingClientRect();
+    // The arrow touches the field. The + beside it, which adds a value to the system, does not and must not be pressed.
+    const arrow = all(form, "button, [role=button]").find(b => {
+      const t = b.getBoundingClientRect();
+      return visible(b) && !el.contains(b) && Math.abs(t.top - r.top) < 6 && Math.abs(t.right - r.left) < 4;
+    });
+    enter(el);
+    press(editable(el) && arrow ? arrow : el);
+    if (!await until(() => options().length, 5000)) return [];
+    await sleep(300);
+    let box = options()[0].parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    const found = new Set();
+    const take = () => options().forEach(o => { const text = o.textContent.trim(); if (text) found.add(text); });
+    take();
+    for (let i = 0; box && i < 3000; i++) {
+      const top = box.scrollTop, count = found.size;
+      box.scrollTop = top + box.clientHeight * 0.8;
+      await sleep(80);
+      take();
+      if (box.scrollTop > top || found.size > count) continue;
+      await sleep(600); // the end, unless more values are on their way
+      take();
+      if (found.size === count && box.scrollHeight <= box.scrollTop + box.clientHeight + 4) break;
+    }
+    leave(el);
+    fire(document.body, "mousedown", MouseEvent);
+    if (options().length) press(editable(el) && arrow ? arrow : el);
+    await until(() => !options().length, 1500);
+    return [...found];
+  }
+
+  globalThis.startLists = async (fields, siteTab) => {
+    const say = panel();
+    const stopped = () => !document.getElementById("portfolio-fill");
+    const lists = {};
+    try {
+      if (await openForm(say, stopped, "")) {
+        for (const field of fields) {
+          if (stopped() || !findForm()) break;
+          say("קורא את הרשימה: " + field.label);
+          const list = await readList(findForm(), field);
+          if (list.length) lists[field.label] = list;
+        }
+      }
+    } catch (e) { console.warn("portfolio-fill:", e); }
+    say("הקריאה הסתיימה. לא נשמר כלום.");
+    tellExtension({ type: "report", siteTab, report: { type: "lists", lists } });
+  };
+
   async function work({ values, row }) {
     const say = panel();
     const stopped = () => !document.getElementById("portfolio-fill");
@@ -280,17 +356,10 @@
     const last = await sortByCode() ? portfolios().list[0].code : null;
 
     say(title + "פותח טופס");
-    const plus = await until(plusButton, 15000);
-    if (!findForm()) plus?.click();
-    if (!await until(findForm, 6000)) {
-      tellExtension({ type: "front" });
-      say(title + `לחצו על + בלשונית "הגדרת תיקים".`);
-      if (!await until(() => stopped() || findForm(), 60000) || !findForm()) {
-        say(title + "הטופס לא נפתח, ולכן לא נשלח כלום.");
-        return { state: null, text: "הטופס לא נפתח" };
-      }
+    if (!await openForm(say, stopped, title)) {
+      say(title + "הטופס לא נפתח, ולכן לא נשלח כלום.");
+      return { state: null, text: "הטופס לא נפתח" };
     }
-    await sleep(400); // the opening animation
 
     const problems = [];
     for (const field of values) {
