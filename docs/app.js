@@ -23,6 +23,7 @@ let lists = {}; // label -> the values the system offers, once the extension has
 let full = new Set(); // the lists that surely hold every value. In the others a missing value is only a warning.
 let twice = {}; // label -> names that two different values in the system share
 let extension = false;
+let version = "0"; // of the extension
 let batch = []; // the rows of the last sending
 const made = new Map(); // the portfolios made since the page was opened, for the Excel report
 
@@ -374,7 +375,11 @@ function askReplace(count) {
 // Only fills the table. Nothing is sent to the system until the user presses create.
 async function loadExcel(file) {
   let table;
-  try { table = await Xlsx.read(file); } catch (e) { console.warn(e); return say("הקובץ לא נקרא. צריך קובץ אקסל מסוג xlsx, בלי סיסמה.", true); }
+  try {
+    const sheets = await Xlsx.sheets(file), report = sheets.find(Transfers.find);
+    if (report) return Transfers.load(report, Transfers.find(report));
+    table = await Xlsx.read(file);
+  } catch (e) { console.warn(e); return say("הקובץ לא נקרא. צריך קובץ אקסל מסוג xlsx, בלי סיסמה.", true); }
   const at = table.findIndex(line => line.filter(name => known(name)).length > 1);
   if (at < 0) return say("לא נמצאה בקובץ שורת כותרות כמו בתבנית. היא צריכה להיות בגיליון הראשון.", true);
   const head = table[at], code = head.findIndex(name => plain(name) === "קוד תיק");
@@ -492,11 +497,13 @@ $("fill").addEventListener("click", () => {
   post({ type: "fill", rows: result });
 });
 
+function older(version, than) {
+  const [mine, other] = [version, than].map(text => text.split(".").map(Number)), at = other.findIndex((n, i) => n !== (mine[i] ?? 0));
+  return at >= 0 && (mine[at] ?? 0) < other[at];
+}
 // Versions before 0.3.0 do not tell their number
 function showExtension(version = "0", canManage = false, canReload = false) {
-  const parts = text => text.split(".").map(Number);
-  const mine = parts(version), at = parts(LATEST).findIndex((n, i) => n !== (mine[i] ?? 0));
-  const old = at >= 0 && (mine[at] ?? 0) < parts(LATEST)[at];
+  const old = older(version, LATEST);
   $("extension-state").textContent = !extension ? "התוסף לא מותקן בדפדפן הזה, ובלעדיו אי אפשר ליצור תיקים במערכת."
     : old ? `יש גרסה חדשה לתוסף, ${LATEST}. צריך לעדכן לפי השלבים כאן.` : `התוסף מחובר ומעודכן, גרסה ${version}.`;
   $("extension-state").className = !extension || old ? "msg warn" : "note";
@@ -507,8 +514,8 @@ function showExtension(version = "0", canManage = false, canReload = false) {
   $("how-install").open = !extension;
 }
 $("reload").addEventListener("click", () => {
-  if (rows.some(busy)) return say("יש תיקים בטיפול. מרעננים את התוסף אחרי שהם מסתיימים.", true);
-  if (rows.some(used) && !confirm("הדף ייטען מחדש והטבלה תתנקה. להמשיך?")) return;
+  if (rows.some(busy) || Transfers.busy()) return say("יש תיקים בטיפול. מרעננים את התוסף אחרי שהם מסתיימים.", true);
+  if ((rows.some(used) || Transfers.any()) && !confirm("הדף ייטען מחדש והטבלה תתנקה. להמשיך?")) return;
   rows = [];
   post({ type: "reload" });
   setTimeout(() => location.reload(), 2000);
@@ -603,7 +610,7 @@ $("report").addEventListener("click", () => {
 
 window.addEventListener("message", e => {
   if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "extension") return;
-  if (e.data.type === "ready") { extension = true; showExtension(e.data.version, e.data.manage, e.data.reload); }
+  if (e.data.type === "ready") { extension = true; version = e.data.version ?? "0"; showExtension(e.data.version, e.data.manage, e.data.reload); }
   if (e.data.type === "lists") {
     lists = { ...e.data.lists };
     full = new Set(e.data.full); // versions before 0.5.0 do not tell, and could read only a part
@@ -628,8 +635,10 @@ window.addEventListener("message", e => {
     fillFrom(row, e.data.values);
     if (!row.quiet) say(`הפרטים הכלליים של תיק ${e.data.code} מולאו בשורה ${rows.indexOf(row) + 1}. נשאר למלא לקוח, שם תיק, תאריך פתיחה והשקעה ראשונית.`);
   }
+  if (e.data.type === "transfers") Transfers.answer(e.data);
   if (e.data.type === "message") say(e.data.text, Boolean(e.data.bad));
   if (e.data.type === "row") {
+    if (Transfers.result(e.data)) return;
     const row = rows.find(x => x.id === e.data.id);
     if (!row) return;
     row.state = e.data.state ?? undefined; // null: nothing was sent, the row is free again
@@ -658,6 +667,6 @@ $("clear").addEventListener("click", () => {
   more(3);
   say("");
 });
-window.addEventListener("beforeunload", e => { if (rows.some(used)) e.preventDefault(); });
+window.addEventListener("beforeunload", e => { if (rows.some(used) || Transfers.any()) e.preventDefault(); });
 more(3);
 post({ type: "hello" });

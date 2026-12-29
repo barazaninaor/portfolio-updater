@@ -7,9 +7,9 @@
 <title>Bulk Portfolio</title>
 <link rel="icon" href="data:,">
 <!-- Raise v on every change, so browsers do not mix old and new files -->
-<script src="update.js?v=28"></script>
-<script src="theme.js?v=28"></script>
-<link rel="stylesheet" href="style.css?v=28">
+<script src="update.js?v=29"></script>
+<script src="theme.js?v=29"></script>
+<link rel="stylesheet" href="style.css?v=29">
 </head>
 <body>
 <main>
@@ -31,7 +31,7 @@
     <div class="work">
       <section>
         <h2>תיקים חדשים</h2>
-        <p class="note">כל שורה היא תיק. שדות עם * הם חובה. אפשר להדביק כמה שורות ישר מאקסל, או להוריד תבנית אקסל עם העמודות שמוצגות כאן, למלא ולטעון בחזרה. התבנית כוללת גם את השורות שכבר מילאתם כאן.<br><b>רוצים העתקת תיקים באקסל?</b> ממלאים קודם "העתקה מתיק" כאן באתר, ורק אז מורידים את התבנית. באקסל עצמו מספר תיק לא ממלא את הפרטים.<br>כשכותבים מספר ב"העתקה מתיק" ועוברים לשדה הבא, הפרטים הכלליים של התיק ההוא מתמלאים בשורה. נשאר למלא לקוח, שם תיק ותאריך פתיחה. פרטי בנק, סכומים, מזהים והערות שנשארו ריקים יימחקו מההעתק.<br>השוויים של התיק המקורי נמחקים מההעתק. אם מילאתם השקעה ראשונית, נשארת שורה אחת עם הסכום הזה בתאריך הפתיחה, בשווי תיק יומי ובשווי נכס יומי.<br>כל תיק חדש נפתח עם V על "פעיל", "תשואה" ו"הוסף תיק לדוח", גם בהעתקה מתיק. כדי לפתוח תיק בלי אחד מהם, מציגים את העמודה ומורידים את ה-V.<br>אם ללקוח כבר יש במערכת תיק באותו שם, התיק לא נוצר והקוד הקיים מוצג בשורה. לחיצה על ↻ מאפשרת ליצור בכל זאת.</p>
+        <p class="note">כל שורה היא תיק. שדות עם * הם חובה. אפשר להדביק כמה שורות ישר מאקסל, או להוריד תבנית אקסל עם העמודות שמוצגות כאן, למלא ולטעון בחזרה. התבנית כוללת גם את השורות שכבר מילאתם כאן.<br><b>רוצים העתקת תיקים באקסל?</b> ממלאים קודם "העתקה מתיק" כאן באתר, ורק אז מורידים את התבנית. באקסל עצמו מספר תיק לא ממלא את הפרטים.<br>כשכותבים מספר ב"העתקה מתיק" ועוברים לשדה הבא, הפרטים הכלליים של התיק ההוא מתמלאים בשורה. נשאר למלא לקוח, שם תיק ותאריך פתיחה. פרטי בנק, סכומים, מזהים והערות שנשארו ריקים יימחקו מההעתק.<br>השוויים של התיק המקורי נמחקים מההעתק. אם מילאתם השקעה ראשונית, נשארת שורה אחת עם הסכום הזה בתאריך הפתיחה, בשווי תיק יומי ובשווי נכס יומי.<br>כל תיק חדש נפתח עם V על "פעיל", "תשואה" ו"הוסף תיק לדוח", גם בהעתקה מתיק. כדי לפתוח תיק בלי אחד מהם, מציגים את העמודה ומורידים את ה-V.<br>אפשר לטעון גם אקסל בפורמט של דוח ההעברות: גיוסים נכנסים לכאן, וסגירות והערות לטבלה נפרדת. כלום לא מתבצע בלי אישור.<br>אם ללקוח כבר יש במערכת תיק באותו שם, התיק לא נוצר והקוד הקיים מוצג בשורה. לחיצה על ↻ מאפשרת ליצור בכל זאת.</p>
         <div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
         <div class="row">
           <button type="button" id="add">+ שורה</button>
@@ -65,11 +65,35 @@
           </form>
         </dialog>
         <div id="status" class="msg" role="status"></div>
+        <dialog id="transfers-how" aria-labelledby="transfers-title">
+          <form method="dialog">
+            <h2 id="transfers-title">טעינת דוח העברות</h2>
+            <p class="note">אפשר לטעון רק חלק מהשורות, לפי תאריך ההעברה. בלי תאריכים נטען הכול.</p>
+            <div class="row"><label>מתאריך <input type="date" id="transfers-from"></label><label>עד תאריך <input type="date" id="transfers-to"></label></div>
+            <p id="transfers-note" class="msg" role="status"></p>
+            <div class="row"><button class="primary" id="transfers-load" value="load">טעינה לטבלה</button><button value="" formnovalidate>ביטול</button></div>
+          </form>
+        </dialog>
+      </section>
+      <section id="actions" hidden>
+        <h2>פעולות בתיקים קיימים</h2>
+        <p class="note">סגירות והערות מתוך דוח ההעברות. שורה מתבצעת רק כשכתוב לידה "מוכן", ורק אחרי האישור שלכם. הערה חדשה מתווספת אחרי מה שכבר כתוב בתיק.</p>
+        <div class="row options">
+          <label>לכתוב הערות בשדה <select id="note-field"><option>הערות פנימיות</option><option>הערות</option></select></label>
+          <label><input type="checkbox" id="close-off"> בסגירה להוריד גם את ה-V מ"פעיל"</label>
+        </div>
+        <div class="scroll"><table><thead id="actions-head"></thead><tbody id="actions-body"></tbody></table></div>
+        <div class="row">
+          <button type="button" class="primary" id="actions-run">ביצוע במערכת</button>
+          <button type="button" id="actions-report" hidden>הורדת דוח אקסל</button>
+          <button type="button" id="actions-clear">ניקוי הפעולות</button>
+        </div>
+        <div id="actions-status" class="msg" role="status"></div>
       </section>
       <section>
         <h2>סרטון הדגמה</h2>
         <p class="note">כל השלבים בדקה וחצי, בלי שמע. הנתונים בסרטון הם לדוגמה בלבד.</p>
-        <video id="demo" controls muted playsinline preload="none" width="1536" height="864" poster="demo.jpg?v=28" src="demo.mp4?v=28"></video>
+        <video id="demo" controls muted playsinline preload="none" width="1536" height="864" poster="demo.jpg?v=29" src="demo.mp4?v=29"></video>
       </section>
       <section>
         <h2>התוסף לכרום</h2>
@@ -110,11 +134,12 @@
     </aside>
   </div>
 </main>
-<script src="gate.js?v=28"></script>
-<script src="version.js?v=28"></script>
-<script src="logo.js?v=28"></script>
-<script src="fields.js?v=28"></script>
-<script src="xlsx.js?v=28"></script>
-<script src="app.js?v=28"></script>
+<script src="gate.js?v=29"></script>
+<script src="version.js?v=29"></script>
+<script src="logo.js?v=29"></script>
+<script src="fields.js?v=29"></script>
+<script src="xlsx.js?v=29"></script>
+<script src="app.js?v=29"></script>
+<script src="transfers.js?v=29"></script>
 </body>
 </html>

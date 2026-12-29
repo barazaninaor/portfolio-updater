@@ -1,5 +1,5 @@
 "use strict";
-// Runs in the system's tab and does one job there: creates a portfolio, copies one, or edits a copy.
+// Runs in the system's tab and does one job there: creates a portfolio, copies one, edits a copy, or closes or adds a note to one that exists.
 // It never guesses: a dropdown value is chosen only when one value fits, and a form is saved only if every field took.
 (() => {
   if (globalThis.startJob) return; // a second copy could save the same row twice
@@ -468,6 +468,45 @@
     }
   }
 
+  // A date in the system's data is "2026-12-31T00:00:00.000Z" or "31-12-2026"
+  function dayOf(text) {
+    const [, d, m, y] = String(text ?? "").match(/^(\d\d)\D(\d\d)\D(\d{4})/) ?? [];
+    return y ? `${y}-${m}-${d}` : String(text ?? "").slice(0, 10);
+  }
+  // Closes one portfolio, or adds a note after the notes it has. Checks first that it is the very portfolio the user saw.
+  async function change(row) {
+    const { code, name, client, closeDate, off, note, field } = row.change, id = Number(code), title = EDIT(code), number = String(code);
+    const no = text => { say(`תיק ${code}: ${text}. לא נשמר כלום.`); return { state: "unsaved", number, text }; };
+    const before = await byId(id);
+    if (!before) return no("התיק לא נמצא במערכת");
+    if (clean(before.portfolioName) !== clean(name) || before.groupAccountId !== client) return no("השם או הלקוח של התיק השתנו מאז שהדוח נטען");
+    const closed = dayOf(before.closeDate);
+    if (closeDate && closed) return closed === closeDate ? { state: "exists", number, text: "התיק כבר סגור בתאריך הזה" } : no(`התיק כבר סגור, בתאריך ${closed.split("-").reverse().join("/")}`);
+    const control = (label, kind) => { const form = dialog(title); return form && findControl(form, { label, kind }); };
+    if (!await until(() => clean(control("שם התיק", "text")?.value) === clean(name), 25000)) return no("התיק לא נפתח לעריכה");
+    await sleep(800);
+    const fields = [];
+    if (closeDate) {
+      fields.push({ label: "תאריך סגירה", kind: "date", value: closeDate });
+      if (off) fields.push({ label: "פעיל", kind: "check", value: false });
+    } else {
+      // The notes that are there must be seen in the form before anything is written after them
+      const old = String(before[PERSONAL[field]] ?? "");
+      if (!await until(() => { const el = control(field, "long"); return el && clean(el.value) === clean(old); }, 8000)) return no("ההערות הקיימות בתיק לא נקראו בוודאות");
+      const now = control(field, "long").value.trimEnd();
+      if (now.split("\n").some(line => clean(line) === clean(note))) return { state: "exists", number, text: "ההערה הזאת כבר כתובה בתיק" };
+      fields.push({ label: field, kind: "long", value: (now ? now + "\n" : "") + note });
+    }
+    const problems = await fillAll(title, fields, text => say(`תיק ${code}: ${text}`));
+    if (problems.length) { say(`תיק ${code} לא נשמר:`, problems); return { state: "unsaved", number, text: problems.join("; ") }; }
+    say(`תיק ${code}: שומר`);
+    const error = await save(title);
+    if (error) { say(`תיק ${code}: ${error}`); return { state: pressed ? "check" : "unsaved", number, text: error }; }
+    const after = await byId(id);
+    const right = after && (closeDate ? dayOf(after.closeDate) === closeDate && (!off || after.portfolioStatus !== true) : clean(after[PERSONAL[field]]).includes(clean(note)));
+    return right ? { state: "saved", number } : { state: "check", number, text: "נשמר, אבל השינוי לא נראה בנתוני התיק. צריך לבדוק אותו במערכת" };
+  }
+
   let begun = false;
   globalThis.startJob = async (job, siteTab) => {
     if (begun) return; // a second time could save the same row twice
@@ -478,12 +517,12 @@
     try {
       if (!code) await newest(1); // signed in, and the code will be readable. Until here nothing was sent.
       ready = true;
-      result = code ? await edit(row, code) : row.source ? await copy(row) : await create(row);
+      result = row.change ? await change(row) : code ? await edit(row, code) : row.source ? await copy(row) : await create(row);
     } catch (e) {
       console.warn("fibonacci-updater:", e);
       result = !ready ? { state: null, stop: true, text: "אין גישה לנתוני המערכת. בדקו שאתם מחוברים" }
-        : code || pressed ? { state: "check", number: code ? String(code) : undefined, text: "התהליך נכשל באמצע" }
-          : { state: "unsaved", text: "לא נשמר. " + (e instanceof Told ? e.message : "התהליך נכשל לפני השמירה") };
+        : code || pressed ? { state: "check", number: code || row.change ? String(code ?? row.change.code) : undefined, text: "התהליך נכשל באמצע" }
+          : { state: "unsaved", number: row.change?.code, text: "לא נשמר. " + (e instanceof Told ? e.message : "התהליך נכשל לפני השמירה") };
     }
     if (result.copied) { say(`נוצר תיק ${result.copied}. פותח אותו לעריכה`); return tell({ type: "copied", siteTab, row, code: result.copied }); }
     if (result.state === "saved" && result.number) say(`נשמר. קוד תיק ${result.number}`);

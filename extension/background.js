@@ -40,14 +40,15 @@ async function loaded(tabId, code) {
 }
 
 const starting = new Set(); // tabs that this run of the script is opening now
-// job: { row } to create a portfolio, { row, code } to edit the copy made for it
+// job: { row } to create a portfolio, { row, code } to edit the copy made for it.
+// With row.change the row closes a portfolio that exists, or adds a note to it, and nothing new is made.
 async function begin(tabId, { job, siteTab }) {
   if (starting.has(tabId)) return;
   starting.add(tabId);
-  const { code } = job;
+  const { code } = job, shown = code ?? job.row.change?.code; // the portfolio that the form shows
   try {
     if (code && new URL((await chrome.tabs.get(tabId)).url).searchParams.get("dialogItemId") !== String(code)) await chrome.tabs.update(tabId, { url: await address(true, code) });
-    await loaded(tabId, code);
+    await loaded(tabId, shown);
     const target = { tabId };
     await chrome.scripting.executeScript({ target, files: ["fill.js"] });
     await chrome.scripting.executeScript({ target, func: (j, s) => { startJob(j, s); }, args: [job, siteTab] }); // the page takes only one job
@@ -66,21 +67,22 @@ async function begin(tabId, { job, siteTab }) {
 }
 
 // Gives waiting rows to tabs, a few at a time, beside the site and in its window. The site stays in front.
-const who = ({ row }) => ["לקוח", "שם התיק"].map(label => row.values.find(v => v.label === label)?.value.replace(/["'״׳“”’]/g, "").replace(/\s+/g, " ").trim().toLowerCase()).join("\n");
+const who = ({ row }) => row.change ? "change " + row.change.code : ["לקוח", "שם התיק"].map(label => row.values.find(v => v.label === label)?.value.replace(/["'״׳“”’]/g, "").replace(/\s+/g, " ").trim().toLowerCase()).join("\n");
 const pump = () => alone(async () => {
   for (;;) {
     const all = await memory.get(null), queue = all.queue ?? [], busy = tabsAtWork(all);
     if (queue.length || busy.length) chrome.alarms.create("queue", { periodInMinutes: 0.5 }); // wakes this script if it was stopped
     else chrome.alarms.clear("queue");
     if (busy.length >= TABS) return;
-    // Two rows with the same client and name go one after the other, so the second finds the portfolio of the first
+    // Two rows with the same client and name go one after the other, so the second finds the portfolio of the first.
+    // So do two changes of one portfolio.
     const names = new Set(busy.map(work => who(work.job)));
     const at = queue.findIndex(({ job }) => !names.has(who(job)));
     if (at < 0) return;
     const [next] = queue.splice(at, 1);
     const site = await chrome.tabs.get(next.siteTab).catch(() => null);
     if (!site) { await memory.set({ queue: queue.filter(x => x.siteTab !== next.siteTab) }); continue; }
-    const tab = await chrome.tabs.create({ url: await address(!next.job.row.source), windowId: site.windowId, index: site.index + 1 + busy.length, openerTabId: site.id, active: false });
+    const tab = await chrome.tabs.create({ url: await address(!next.job.row.source, next.job.row.change?.code), windowId: site.windowId, index: site.index + 1 + busy.length, openerTabId: site.id, active: false });
     const work = { ...next, phase: "opening" };
     await memory.set({ queue, [key(tab.id)]: work });
     report(next.siteTab, { type: "row", id: next.job.row.id, state: "working" });
@@ -110,8 +112,8 @@ async function done(tabId, { stop, ...result }) {
 async function lost(tabId, how = "הלשונית נסגרה") {
   const { [key(tabId)]: work } = await memory.get(key(tabId));
   if (!work) return;
-  const { code } = work.job;
-  await done(tabId, code ? { state: "check", number: String(code), text: how + " לפני שההעתק עודכן, ונשארו בו פרטים מהתיק המקורי" }
+  const { code, row: { change } } = work.job;
+  await done(tabId, change ? (work.pressed ? { state: "check", number: change.code, text: how + " אחרי שנלחץ שמור" } : { state: "unsaved", number: change.code, text: how + " לפני השמירה, והתיק לא השתנה" }) : code ? { state: "check", number: String(code), text: how + " לפני שההעתק עודכן, ונשארו בו פרטים מהתיק המקורי" }
     : work.pressed ? { state: "check", text: how + " אחרי שנלחץ שמור" } : { state: "unsaved", text: how + " לפני השמירה" });
 }
 const alive = tabId => chrome.scripting.executeScript({ target: { tabId }, func: () => typeof startJob === "function" }).then(([answer]) => answer.result, () => false);
@@ -172,10 +174,10 @@ async function read(path, params) {
   if (!response.ok) throw new Error(path + " " + response.status);
   return response.json();
 }
-async function pages(path) {
+async function pages(path, more = {}) {
   const rows = [];
   for (;;) {
-    const page = await read(path, { take: 1000, skip: rows.length });
+    const page = await read(path, { ...more, take: 1000, skip: rows.length });
     rows.push(...page.rows);
     if (!page.rows.length || rows.length >= (page.total ?? Infinity) || (page.total == null && page.rows.length < 1000)) return { rows, full: page.total != null && rows.length === page.total };
   }
@@ -246,6 +248,39 @@ async function source(code) {
   return { values };
 }
 
+// For the lines of the transfers report: the client, its portfolios, and which of them is surely the one that is meant.
+// details: what all the portfolios of this product in the system agree on, for a new portfolio of the same product.
+const plain = text => String(text ?? "").replace(/[\u200e\u200f\u202a-\u202e*]/g, "").replace(/["'״׳“”’]/g, "").replace(/\s*[-–,]\s*/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+const words = text => plain(text).split(" ").sort().join(" ");
+const AGREED = ["יצרן", "קטגורית השקעה", "מדיניות השקעה", "נזילות"];
+async function transfers(items) {
+  const error = await allowed();
+  if (error) return { error };
+  const [clients, portfolios] = await Promise.all([pages("group-accounts"), pages("investment-portfolios", { sortBy: "id", sortOrder: "desc" })]);
+  if (!clients.full || !portfolios.full) return { error: "לא כל הלקוחות והתיקים נקראו מהמערכת, ולכן לא נבחרו תיקים. אפשר לנסות שוב." };
+  const byClient = Map.groupBy(portfolios.rows, p => p.groupAccountId), byName = Map.groupBy(portfolios.rows, p => plain(p.portfolioName));
+  const byWords = Map.groupBy(clients.rows, c => words(c.accountName)), byId = new Map(clients.rows.map(c => [String(c.id), c]));
+  const found = items.map(({ group, family, product, type, person }) => {
+    const same = byWords.get(words(family)) ?? [], client = group ? byId.get(group) : same.length === 1 ? same[0] : null;
+    const alike = byName.get(plain(product)) ?? [], details = {};
+    for (const label of AGREED) {
+      const values = new Set(alike.map(p => p[GENERAL[label]]).filter(value => typeof value === "string" && value));
+      if (values.size === 1) details[label] = [...values][0];
+    }
+    if (!client) return { client: null, details };
+    // Surely this one: open, alone, and with exactly the name of the product, or also its type or the person
+    const mine = byClient.get(client.id) ?? [], closed = p => Boolean(p.closeDate);
+    const names = [product, `${product} ${type}`, `${type} ${product}`, `${product} ${person}`, `${product} ${type} ${person}`].map(plain);
+    const exact = mine.filter(p => !closed(p) && names.includes(plain(p.portfolioName)));
+    const near = p => (exact.includes(p) ? 0 : plain(p.portfolioName).includes(plain(product)) ? 1 : 2) + (closed(p) ? 3 : 0);
+    return {
+      client: { id: client.id, name: `${String(client.accountName).trim()} (${client.id})`, other: words(client.accountName) !== words(family) }, details, sure: exact.length === 1 ? exact[0].id : null,
+      portfolios: mine.map(p => ({ code: p.id, name: String(p.portfolioName).trim(), closed: closed(p), near: near(p) })).sort((a, b) => a.near - b.near || b.code - a.code),
+    };
+  });
+  return { found };
+}
+
 // Back to the site, unless the user is looking at something else
 async function close(tabId, siteTab) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -292,6 +327,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   if (message.type === "source" && fromSite(sender)) {
     source(message.code).then(respond, error => { console.warn(error); respond({ error: "לא הצלחנו לקרוא את התיק. בדקו שאתם מחוברים למערכת." }); });
+    return true;
+  }
+  if (message.type === "transfers" && fromSite(sender)) {
+    transfers(message.items).then(respond, error => { console.warn(error); respond({ error: "הלקוחות והתיקים לא נקראו מהמערכת. בדקו שאתם מחוברים, וטענו שוב." }); });
     return true;
   }
   if (message.type === "fill" || message.type === "lists") {

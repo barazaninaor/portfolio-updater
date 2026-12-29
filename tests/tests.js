@@ -20,7 +20,7 @@ const system = {
   list(label) { return label === "מטבע" ? this.currencies.map(c => c.join(" - ")) : [...this.values[label]].sort(); },
   clientNames: () => system.clients.map(c => `${c.accountName} (${c.id})`),
   add(form) { this.portfolios.push({ id: ++this.next, portfolioName: form["שם התיק"], groupAccountId: Number(form["לקוח"].match(/\((\d+)\)$/)[1]), createdAt: new Date().toISOString(), form }); },
-  update(id, form) { const p = this.portfolios.find(x => x.id === id); p.form = form; p.portfolioName = form["שם התיק"]; p.bankAccount = form["חשבון בנק"]; p.notes = form["הערות"]; },
+  update(id, form) { const p = this.portfolios.find(x => x.id === id); p.form = form; p.portfolioName = form["שם התיק"]; p.bankAccount = form["חשבון בנק"]; p.notes = form["הערות"]; p.internalNotes = form["הערות פנימיות"]; p.portfolioStatus = form["פעיל"]; const [d, m, y] = (form["תאריך סגירה"] ?? "").split("-"); p.closeDate = y ? `${y}-${m}-${d}T00:00:00.000Z` : ""; },
   fetch: async (address, options = {}) => {
     const url = new URL(address, location.href), path = url.pathname.replace("/api/", ""), q = k => url.searchParams.get(k);
     await wait(15);
@@ -106,6 +106,7 @@ const BASE = { "לקוח": "לקוח לדוגמה 7 (7)", "יצרן": "יצרן 
 const row = (more = {}, extra = {}) => { const id = "r" + ++made; return { id, row: made, source: "", values: Object.entries({ ...BASE, "שם התיק": "תיק " + made, ...more }).map(([l, v]) => field(l, v)), ...extra }; };
 const send = rows => browser.message({ type: "fill", rows }, 1);
 const ends = async (...rows) => { await until(() => rows.every(r => { const m = browser.row(r.id); return m && !["working", "waiting"].includes(m.state); }), 120000, "סיום השורות " + JSON.stringify(rows.map(r => browser.row(r.id)))); return rows.map(r => browser.row(r.id)); };
+const Transfers_find = (w, table) => { w.other = table; return w.eval("Transfers.find(other)"); };
 const filled = name => system.portfolios.find(p => p.portfolioName === name)?.form;
 async function site() {
   const [, hash] = (await (await fetch("../docs/gate.js")).text()).match(/HASH = "(\w+)"/);
@@ -275,6 +276,58 @@ const tests = {
       const again = (await site()).document.getElementById("demo"); equal(again.getAttribute("src").split("?")[0], blossom[1], "אחרי טעינה מחדש");
       for (const file of [...blossom, ...usual]) ok((await fetch("../docs/" + file, { method: "HEAD" })).ok, file);
     } finally { localStorage.removeItem(key); }
+  },
+  async "דוח העברות: סגירה והערה בתיק קיים"() {
+    const old = { "לקוח": "לקוח לדוגמה 7 (7)", "יצרן": "יצרן 1", "קטגורית השקעה": "קטגורית השקעה 1", "תאריך פתיחה": "05-03-2024", "מטבע": "ILS - Israeli New Shekel", "פעיל": true };
+    const own = (id, name, form = {}, more = {}) => system.portfolios.push({ id, portfolioName: name, groupAccountId: 7, createdAt: "2024-01-01", form: { ...old, "שם התיק": name, ...form }, portfolioStatus: true, closeDate: "", ...more });
+    own(501, "קרן א"); own(502, "קרן ב"); own(503, "קרן ג", { "הערות פנימיות": "הערה ישנה" }, { internalNotes: "הערה ישנה" }); own(504, "קרן ד", { "תאריך סגירה": "01-02-2026" }, { closeDate: "2026-02-01T00:00:00.000Z" }); own(505, "קרן ה");
+    const act = (code, name, change) => ({ id: "a" + ++made, row: made, source: "", values: [], change: { code: String(code), name, client: 7, ...change } });
+    const close = act(501, "קרן א", { closeDate: "2026-12-31", off: false }), off = act(502, "קרן ב", { closeDate: "2026-12-30", off: true }), note = act(503, "קרן ג", { note: "פדיון חלקי 5,000 שקל, 01/12/2026", field: "הערות פנימיות" });
+    const again = act(504, "קרן ד", { closeDate: "2026-12-31" }), renamed = act(505, "שם אחר", { closeDate: "2026-12-31" }), stranger = act(505, "קרן ה", { closeDate: "2026-12-31", client: 8 });
+    const all = [close, off, note, again, renamed, stranger], before = system.portfolios.length; await send(all);
+    equal((await ends(...all)).map(m => m.state), ["saved", "saved", "saved", "unsaved", "unsaved", "unsaved"]);
+    const form = id => system.portfolios.find(p => p.id === id).form;
+    equal([form(501)["תאריך סגירה"], form(501)["פעיל"], form(502)["תאריך סגירה"], form(502)["פעיל"], form(503)["הערות פנימיות"], form(504)["תאריך סגירה"], form(505)["תאריך סגירה"]], ["31-12-2026", true, "30-12-2026", false, "הערה ישנה\nפדיון חלקי 5,000 שקל, 01/12/2026", "01-02-2026", undefined]);
+    for (const [label, value] of Object.entries(old)) if (label !== "פעיל") equal(form(503)[label], value, label);
+    equal(system.portfolios.length, before, "לא נוצר תיק"); equal(system.presses, 3);
+    const repeat = act(503, "קרן ג", { note: "פדיון חלקי 5,000 שקל, 01/12/2026", field: "הערות פנימיות" }); await send([repeat]); equal((await ends(repeat))[0].state, "exists"); equal(system.presses, 3);
+  },
+  async "דוח העברות: טעינה, מיון ואישור"() {
+    const add = (id, name, client, more = {}) => system.portfolios.push({ id, portfolioName: name, groupAccountId: client, createdAt: "2024-01-01", closeDate: "", investmentInstitution: "יצרן 5", investmentCategory: "קטגורית השקעה 9", form: { "לקוח": `לקוח לדוגמה ${client} (${client})`, "שם התיק": name, "יצרן": "יצרן 5", "קטגורית השקעה": "קטגורית השקעה 9", "תאריך פתיחה": "05-03-2024", "מטבע": "ILS - Israeli New Shekel" }, ...more });
+    add(601, "קרן אלפא", 7); add(602, "קרן בטא", 7); add(603, "קרן בטא", 7); add(604, "קרן אלפא", 9); add(605, "קרן אלפא", 11, { closeDate: "2026-01-01T00:00:00.000Z" });
+    const w = await site(); w.eval("post({ type: 'lists', fields: [] })"); await until(() => w.eval("full.size"));
+    const head = ["עורך", "מספר קבוצה", "שם קבוצה ", "שם פרטי/תאגיד", "שם משפחה", "סוג פעולה", "מוצר", "סוג מוצר", "סכום בפועל", "מטבע", "ת.העברת כספים", "הערות"];
+    const L = (group, family, kind, product, type, amount = 1000, date = { date: "2026-12-01" }, who = "דנה") => ["נ", group, family, who, "כהן", kind, product, type, amount, "שקל", date, "הערה מהדוח"];
+    const lines = [L("8", "לקוח לדוגמה 8", "גיוס", "קרן אלפא", "קרן גידור"), L("8", "לקוח לדוגמה 8", "הגדלה ", "קרן אלפא", "קרן גידור", 2000, { date: "2026-12-02" }, "רון"), L("-", "10 לדוגמה לקוח", "גיוס", "מוצר חדש", "קופת גמל", 5, ""),
+      L("7", "לקוח לדוגמה 7", "פדיון מלא ", "קרן אלפא", "קרן גידור"), L("7", "לקוח לדוגמה 7", "פדיון מלא ", "קרן בטא", "קרן גידור"), L("9", "שם אחר", "פדיון חלקי", "קרן אלפא", "קרן גידור", 3000), L("7", "לקוח לדוגמה 7", "הגדלה ", "קרן אלפא", "תיק מנוהל", 70),
+      L("11", "לקוח לדוגמה 11", "פדיון מלא ", "קרן אלפא", "קרן גידור"), L("-", "לא קיים", "קריאה לכסף", "קרן אלפא", "קרן גידור"), L("7", "לקוח לדוגמה 7", "רכישה", "קרן אלפא", "מוצר מובנה"), L("7", "לקוח לדוגמה 7", "הגדלה ", "קרן אלפא", "מימון"),
+      L("7", "לקוח לדוגמה 7", "ניוד קיים ", "מ", "קופת גמל"), L("7", "לקוח לדוגמה 7", "ניוד חדש", "מ", "קופת גמל"), L("7", "לקוח לדוגמה 7", "מינוי סוכן", "מ", "קופת גמל")];
+    w.file = Xlsx.make("דוח העברות", head, lines);
+    w.eval("loadExcel(file)"); await until(() => w.document.getElementById("transfers-how").open);
+    ok(w.document.getElementById("transfers-note").textContent.includes("לפתיחה: 3. לסגירה: 3. להערה: 3. לבחירה שלכם: 2. לא יטופלו: 3."), w.document.getElementById("transfers-note").textContent);
+    w.press("transfers-load"); await until(() => w.shown().includes("נטענו מהדוח"));
+    const got = w.eval("rows.map(r => [r['לקוח'], r['שם התיק'], r['יצרן'], r['קטגורית השקעה'], r['תאריך פתיחה'], r['מטבע'], r['השקעה ראשונית'], r['הערות פנימיות']])"), ILS = "ILS - Israeli New Shekel";
+    equal(got, [["לקוח לדוגמה 8 (8)", "קרן אלפא - דנה כהן", "יצרן 5", "קטגורית השקעה 9", "2026-12-01", ILS, "1000", "הערה מהדוח"], ["לקוח לדוגמה 8 (8)", "קרן אלפא - רון כהן", "יצרן 5", "קטגורית השקעה 9", "2026-12-02", ILS, "2000", "הערה מהדוח"], ["לקוח לדוגמה 10 (10)", "מוצר חדש קופת גמל", "", "", "", ILS, "5", "הערה מהדוח"]]);
+    const list = () => w.eval("Transfers.list()"), state = () => [...w.document.querySelectorAll("#actions-body .result")].map(td => td.firstChild.textContent);
+    equal(list().map(a => [a.does, a.code]), [["close", "601"], ["close", ""], ["note", "604"], ["note", "601"], ["close", ""], ["note", ""], ["", "601"], ["", "601"]]);
+    equal(state(), ["מוכן", "צריך לבחור תיק", "מוכן", "מוכן", "צריך לבחור תיק", "הלקוח לא זוהה. מתקנים את מספר הקבוצה באקסל וטוענים שוב", "צריך לבחור מה לעשות", "צריך לבחור מה לעשות"]); equal(created(), [], "לא נוצר תיק בטעינה"); equal(system.presses, 0, "לא נשמר כלום בטעינה");
+    ok(w.shown().includes("שם אחר ← לקוח לדוגמה 9 (9)") && w.shown().includes("לא זוהה לקוח ב-1"), w.shown());
+    // A line the user turned into an opening moves to the main table
+    const does = w.document.querySelectorAll("#actions-body tr")[7].querySelector("select"); does.value = "open"; does.dispatchEvent(new w.Event("change")); equal([list().length, w.eval("rows.length")], [7, 4]);
+    w.answer = false; w.press("actions-run"); equal(system.presses, 0, "בלי אישור"); w.answer = true; w.press("actions-run");
+    ok(w.asked.at(-1).includes("לסגור 1 תיקים ולהוסיף 2 הערות") && w.asked.at(-1).includes("קרן אלפא (601)"), w.asked.at(-1));
+    await until(() => list().filter(a => a.state === "saved").length === 3, 60000, "סיום הפעולות " + JSON.stringify(list().map(a => [a.state, a.text])));
+    const form = id => system.portfolios.find(p => p.id === id).form; equal([form(601)["תאריך סגירה"], form(601)["הערות פנימיות"], form(604)["הערות פנימיות"], form(604)["תאריך סגירה"] ?? ""], ["01-12-2026", "הגדלה 70 שקל, 01/12/2026", "פדיון חלקי 3,000 שקל, 01/12/2026", ""]);
+    equal(created(), []); equal(system.presses, 3); ok(!w.document.getElementById("actions-report").hidden, "דוח");
+  },
+  async "דוח העברות: רק שורות שלא מוסתרות, ולפי תאריך"() {
+    const w = await site();
+    const table = [["סוג פעולה", "מוצר", "סוג מוצר", "סכום בפועל", "ת.העברת כספים"], ["גיוס", "א", "קרן גידור", "1", "46357"], ["גיוס", "ב", "קרן גידור", "2", "46360"], ["גיוס", "ג", "קרן גידור", "3", "46360"]].map((line, i) => Object.assign(line, { number: i + 1, hidden: i === 3 }));
+    w.table = table; w.eval("Transfers.load(table, Transfers.find(table))"); await until(() => w.document.getElementById("transfers-how").open);
+    ok(w.document.getElementById("transfers-note").textContent.includes("לפתיחה: 2") && w.document.getElementById("transfers-note").textContent.includes("1 שורות שמוסתרות"), "סינון");
+    const from = w.document.getElementById("transfers-from"); from.value = "2026-12-03"; from.dispatchEvent(new w.Event("input")); ok(w.document.getElementById("transfers-note").textContent.includes("לפתיחה: 1"), "תאריך"); w.press("transfers-load");
+    await until(() => w.shown().includes("נטענו מהדוח 1")); equal(w.eval("rows.map(r => r['שם התיק'])"), ["ב"]);
+    const usual = Xlsx.make("x", ["שם התיק *", "לקוח *"], [["ת", "ל"]]); equal(Transfers_find(w, (await Xlsx.sheets(usual))[0]), null, "תבנית רגילה");
   },
   async "קוד כניסה: בלי קוד נכון האתר מוסתר"() {
     localStorage.removeItem("fibonacci-updater-access"); const d = (await browser.frame("../docs/index.html")).contentDocument, hidden = () => [d.getElementById("gate").hidden, d.getElementById("inside").hidden];

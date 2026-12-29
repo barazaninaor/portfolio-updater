@@ -22,6 +22,13 @@
       catch { answer = { error: "התוסף עודכן. צריך לרענן את הדף." }; }
       return post({ type: "source", id, code, ...answer });
     }
+    if (e.data.type === "transfers") {
+      const { id, items } = e.data;
+      let answer;
+      try { answer = await chrome.runtime.sendMessage({ type: "transfers", items }); }
+      catch { answer = { error: "התוסף עודכן. צריך לרענן את הדף." }; }
+      return post({ type: "transfers", id, ...answer });
+    }
     if (!["fill", "lists"].includes(e.data.type)) return;
     let error;
     try { error = await chrome.runtime.sendMessage({ type: e.data.type, rows: e.data.rows }); }

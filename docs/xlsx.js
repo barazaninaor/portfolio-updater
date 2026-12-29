@@ -3,6 +3,7 @@
 // Xlsx.make(name, head, lines, columns): a cell is text, a number, or { date: "yyyy-mm-dd" }. Returns a Blob.
 //   columns, for a file to be filled in: [{ kind: "text" | "date" | "number" | "code" (digits only), options: [the only values allowed], open: true (other values too, after a warning), note: shown when a cell is chosen }]
 // Xlsx.read(file): the first sheet, as rows of text. A date is the number Excel keeps, see Xlsx.day.
+// Xlsx.sheets(file): every sheet that is shown, the same way. Each row also has its number, and hidden when a filter hides it.
 const Xlsx = (() => {
   const bytes = text => new TextEncoder().encode(text);
   // eslint-disable-next-line no-control-regex
@@ -96,17 +97,22 @@ const Xlsx = (() => {
     return found;
   }
 
-  async function read(file) {
+  async function sheets(file, first = false) {
     const files = await unzip(file);
     const open = async path => new DOMParser().parseFromString(await files[path](), "application/xml");
     const tags = (node, name) => [...node.getElementsByTagNameNS("*", name)];
     const book = await open("xl/workbook.xml");
-    const id = [...tags(book, "sheet")[0].attributes].find(a => a.localName === "id" && a.prefix).value;
-    const target = tags(await open("xl/_rels/workbook.xml.rels"), "Relationship").find(r => r.getAttribute("Id") === id).getAttribute("Target");
+    const links = tags(await open("xl/_rels/workbook.xml.rels"), "Relationship");
     const texts = node => tags(node, "t").filter(t => t.parentNode.localName !== "rPh").map(t => t.textContent).join("");
     const shared = files["xl/sharedStrings.xml"] ? tags(await open("xl/sharedStrings.xml"), "si").map(texts) : [];
-    const sheet = await open(target.startsWith("/") ? target.slice(1) : "xl/" + target);
-    return tags(sheet, "row").map(row => {
+    const names = tags(book, "sheet"), found = [];
+    for (const name of first ? names.slice(0, 1) : names.filter(n => !/hidden/i.test(n.getAttribute("state") ?? ""))) {
+      const id = [...name.attributes].find(a => a.localName === "id" && a.prefix).value, target = links.find(r => r.getAttribute("Id") === id).getAttribute("Target");
+      if (/chartsheet/.test(target)) continue;
+      found.push(lines(await open(target.startsWith("/") ? target.slice(1) : "xl/" + target)));
+    }
+    return found;
+    function lines(sheet) { return tags(sheet, "row").map((row, r) => {
       const line = [];
       for (const c of tags(row, "c")) {
         const letters = c.getAttribute("r")?.match(/^[A-Z]+/)?.[0];
@@ -115,9 +121,10 @@ const Xlsx = (() => {
         line[at] = type === "inlineStr" ? texts(c) : type === "s" ? shared[+v] ?? "" : type === "b" ? (v === "1" ? "כן" : "לא")
           : type === "e" ? "" : type === "str" || v === "" ? v : String(Number(v));
       }
-      return Array.from(line, value => value ?? "");
-    });
+      return Object.assign(Array.from(line, value => value ?? ""), { number: Number(row.getAttribute("r")) || r + 1, hidden: ["1", "true"].includes(row.getAttribute("hidden")) });
+    }); }
   }
+  const read = async file => (await sheets(file, true))[0];
   const day = serial => new Date(Math.floor(serial - 25569) * 864e5).toISOString().slice(0, 10);
-  return { make, read, day };
+  return { make, read, sheets, day };
 })();
