@@ -3,7 +3,6 @@
 (function () {
   const find = (text) => Number((/update\.js\?v=(\d+)/.exec(text) || [])[1]) || 0;
   const mine = find(document.currentScript.src);
-  const page = location.pathname + location.search;
   const KEY = "fibonacci-updater-updated-to";
 
   // Never reload under someone who has already started working
@@ -12,15 +11,14 @@
   ["pointerdown", "keydown"].forEach((name) => addEventListener(name, mark, { once: true, capture: true }));
 
   async function check() {
-    const answer = await fetch(page, { cache: "no-store" });
+    const answer = await fetch(`${location.pathname}?check=${Date.now()}`, { cache: "no-store" });
     if (!answer.ok) return;
     const latest = find(await answer.text());
     // Once per version, so a page that stays old cannot reload forever
     if (latest <= mine || sessionStorage.getItem(KEY) === String(latest)) return;
-    await fetch(page, { cache: "reload" });
     if (busy) return;
     sessionStorage.setItem(KEY, String(latest));
-    location.reload();
+    location.replace(`${location.pathname}?v=${latest}`); // a new address, so no old copy of it is kept anywhere
   }
   check().catch(() => {}); // no network: keep working with the page we have
 })();

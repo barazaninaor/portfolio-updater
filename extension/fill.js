@@ -99,6 +99,12 @@
     return until(() => !options().length, 3000);
   }
 
+  const scroller = () => {
+    let box = options()[0]?.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    return box;
+  };
+
   // code: choose by the number in parentheses instead of by the text
   async function choose(el, value, code = false) {
     if (!await closeLists()) return "רשימה של שדה קודם נשארה פתוחה";
@@ -110,7 +116,19 @@
       const exact = list.filter(o => clean(o.textContent) === clean(value));
       return exact.length ? exact : list.filter(o => bare(o.textContent) === clean(value));
     };
-    await until(() => find().length, 6000);
+    if (!editable(el) && await until(() => options().length, 6000) && !find().length) {
+      // A long list draws only the part in view: use its search box, and then scroll if there are many results
+      const search = options()[0].closest(".p-select-overlay")?.querySelector("input");
+      if (search) { type(search, value); await until(() => find().length || !options().length, 2000); }
+      const box = scroller();
+      for (let i = 0; box && i < 500 && !find().length; i++) {
+        const top = box.scrollTop;
+        box.scrollTop = top + box.clientHeight * 0.8;
+        await sleep(60);
+        if (box.scrollTop <= top) break;
+      }
+    }
+    await until(() => find().length, editable(el) ? 6000 : 1500);
     await sleep(300); // the list may still be filtering
     const found = find();
     if (found.length !== 1) {
@@ -397,8 +415,7 @@
     const found = new Set();
     const take = () => options().forEach(o => { const text = o.textContent.trim(); if (text) found.add(text); });
     take();
-    let box = options()[0].parentElement;
-    while (box && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    const box = scroller();
     for (let i = 0; box && i < 500; i++) {
       const top = box.scrollTop;
       box.scrollTop = top + box.clientHeight * 0.8;
