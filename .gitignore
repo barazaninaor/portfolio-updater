@@ -1,6 +1,6 @@
-# The extension holds the internal address of the system, so it stays out of this repository
-/extension/
+# Client data must never be committed
 *.json
+!extension/manifest.json
 *.xlsx
 *.csv
 *.zip

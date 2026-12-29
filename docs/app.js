@@ -6,6 +6,7 @@ const $ = id => document.getElementById(id);
 const added = new Set(); // labels of the optional columns now shown
 let rows = [];
 let extension = false;
+let batch = []; // the rows of the last sending
 
 const columns = () => FIELDS.filter(f => !f.extra || added.has(f.label));
 const emptyRow = () => ({ id: crypto.randomUUID(), ...Object.fromEntries(FIELDS.map(f => [f.label, f.kind === "check" ? Boolean(f.on) : ""])) });
@@ -49,7 +50,7 @@ function resultCell(row, r) {
   if (!row.state) return td;
   td.append(row.number ? `${NAMES[row.state]}: ${row.number}` : NAMES[row.state]);
   if (row.text) td.title = row.text;
-  if (row.state === "check") td.append(button("↻", `שליחה חוזרת של שורה ${r + 1}`, () => {
+  if (row.state !== "saved") td.append(button("↻", `שליחה חוזרת של שורה ${r + 1}`, () => {
     if (!confirm("אם התיק כבר נוצר במערכת, שליחה חוזרת תיצור תיק כפול. לשלוח שוב?")) return;
     delete row.state; delete row.text;
     draw();
@@ -61,7 +62,7 @@ function draw() {
   const shown = columns();
   const head = document.createElement("tr");
   head.append(Object.assign(document.createElement("th"), { className: "num", textContent: "שורה" }));
-  head.append(Object.assign(document.createElement("th"), { scope: "col", textContent: "מספר תיק" }));
+  head.append(Object.assign(document.createElement("th"), { scope: "col", textContent: "קוד תיק" }));
   for (const field of shown) {
     const th = document.createElement("th");
     th.scope = "col";
@@ -215,9 +216,20 @@ $("fill").addEventListener("click", () => {
   const ready = result.length === 1 ? "תיק אחד מוכן" : `${result.length} תיקים מוכנים`;
   if (!extension) return say(`${ready}. היצירה במערכת דורשת את התוסף, והוא לא מותקן בדפדפן הזה.`, true);
   if (!confirm(result.length === 1 ? "ליצור ולשמור תיק אחד במערכת?" : `ליצור ולשמור ${result.length} תיקים במערכת?`)) return;
-  say("עוברים למערכת…");
+  say("פותחים לשונית לכל תיק…");
+  // Taken at once, so a second click cannot send them again
+  batch = result.map(({ id }) => rows.find(row => row.id === id));
+  for (const row of batch) { row.state = "working"; delete row.text; }
+  draw();
   post({ type: "fill", rows: result });
 });
+
+function summarize() {
+  const saved = batch.filter(row => row.state === "saved").length;
+  const lines = [`נשמרו ${saved} מתוך ${batch.length} תיקים.`];
+  for (const row of batch) if (row.text && rows.includes(row)) lines.push(`שורה ${rows.indexOf(row) + 1}: ${row.text}`);
+  say(lines.join("\n"), lines.length > 1);
+}
 
 window.addEventListener("message", e => {
   if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "extension") return;
@@ -230,6 +242,7 @@ window.addEventListener("message", e => {
     row.number = e.data.number;
     row.text = e.data.text;
     draw();
+    summarize();
   }
 });
 
