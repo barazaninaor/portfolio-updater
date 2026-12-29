@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>יצירת תיקי השקעות</title>
+<link rel="icon" href="data:,">
+<!-- Raise v on every change, so browsers do not mix old and new files -->
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<main>
+  <h1>יצירת תיקי השקעות</h1>
+  <div class="columns">
+    <div class="work">
+      <section>
+        <p class="note">כל שורה היא תיק. שדות עם * הם חובה. אפשר להדביק כמה שורות ישר מאקסל.</p>
+        <div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+        <div class="actions">
+          <button type="button" id="add">+ שורה</button>
+          <button type="button" id="add5">+ 5 שורות</button>
+          <button type="button" id="clear">ניקוי הטבלה</button>
+        </div>
+      </section>
+      <div class="actions"><button type="button" class="primary" id="fill">יצירה במערכת</button></div>
+      <div id="status" role="status"></div>
+    </div>
+    <aside>
+      <section>
+        <h2>הוספת שדות</h2>
+        <div id="menu"></div>
+      </section>
+    </aside>
+  </div>
+</main>
+<script src="fields.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>

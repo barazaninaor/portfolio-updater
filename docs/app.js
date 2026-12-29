@@ -1,0 +1,247 @@
+"use strict";
+// The table: every row is one portfolio. Nothing typed here is stored or sent to a server.
+// The extension, when installed, takes the rows and fills them in the system.
+const TAG = "fibonacci-updater";
+const $ = id => document.getElementById(id);
+const added = new Set(); // labels of the optional columns now shown
+let rows = [];
+let extension = false;
+
+const columns = () => FIELDS.filter(f => !f.extra || added.has(f.label));
+const emptyRow = () => ({ id: crypto.randomUUID(), ...Object.fromEntries(FIELDS.map(f => [f.label, f.kind === "check" ? Boolean(f.on) : ""])) });
+// row.state: undefined (not sent), "working", "saved", or "check" (stopped midway, so it may already exist in the system).
+// Only rows without a state are sent, so no portfolio is created twice.
+const NAMES = { working: "בטיפול…", saved: "נשמר", check: "לבדיקה" };
+const used = row => FIELDS.some(f => f.kind !== "check" && row[f.label].trim());
+
+function button(text, title, onClick) {
+  const node = Object.assign(document.createElement("button"), { type: "button", className: "icon", textContent: text, title });
+  node.setAttribute("aria-label", title);
+  node.addEventListener("click", onClick);
+  return node;
+}
+
+function cell(row, r, field, c) {
+  const td = document.createElement("td");
+  td.className = field.kind;
+  const input = document.createElement(field.kind === "long" ? "textarea" : "input");
+  if (field.kind === "date") { input.type = "date"; input.max = "9999-12-31"; }
+  if (field.kind === "check") { input.type = "checkbox"; input.checked = row[field.label]; }
+  else input.value = row[field.label];
+  if (field.number) input.inputMode = "decimal";
+  if (field.kind === "list") input.title = "לכתוב בדיוק כמו ברשימה במערכת";
+  input.disabled = Boolean(row.state);
+  input.autocomplete = "off";
+  input.setAttribute("aria-label", `${field.label}, שורה ${r + 1}`);
+  input.dataset.at = `${r},${c}`;
+  input.addEventListener("input", () => {
+    row[field.label] = field.kind === "check" ? input.checked : input.value;
+    input.removeAttribute("aria-invalid");
+  });
+  input.addEventListener("paste", e => paste(e, r, c));
+  td.append(input);
+  return td;
+}
+
+function resultCell(row, r) {
+  const td = document.createElement("td");
+  td.className = "result " + (row.state ?? "");
+  if (!row.state) return td;
+  td.append(row.number ? `${NAMES[row.state]}: ${row.number}` : NAMES[row.state]);
+  if (row.text) td.title = row.text;
+  if (row.state === "check") td.append(button("↻", `שליחה חוזרת של שורה ${r + 1}`, () => {
+    if (!confirm("אם התיק כבר נוצר במערכת, שליחה חוזרת תיצור תיק כפול. לשלוח שוב?")) return;
+    delete row.state; delete row.text;
+    draw();
+  }));
+  return td;
+}
+
+function draw() {
+  const shown = columns();
+  const head = document.createElement("tr");
+  head.append(Object.assign(document.createElement("th"), { className: "num", textContent: "שורה" }));
+  head.append(Object.assign(document.createElement("th"), { scope: "col", textContent: "מספר תיק" }));
+  for (const field of shown) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.append(field.label + (field.required ? " *" : ""));
+    if (field.extra) th.append(button("×", "הסרת העמודה " + field.label, () => {
+      const start = emptyRow()[field.label];
+      if (rows.some(row => row[field.label] !== start) && !confirm(`להסיר את "${field.label}" ואת מה שמולא בה?`)) return;
+      for (const row of rows) row[field.label] = start;
+      added.delete(field.label);
+      draw();
+    }));
+    head.append(th);
+  }
+  $("head").replaceChildren(head);
+  $("body").replaceChildren(...rows.map((row, r) => {
+    const tr = document.createElement("tr");
+    const num = Object.assign(document.createElement("th"), { className: "num", scope: "row", textContent: r + 1 + " " });
+    num.append(
+      button("⧉", `שכפול שורה ${r + 1}`, () => { 
+        const { state, number, text, ...copy } = row;
+        rows.splice(r + 1, 0, { ...copy, id: crypto.randomUUID() });
+        draw();
+      }),
+      button("×", `מחיקת שורה ${r + 1}`, () => {
+        if (used(row) && !confirm(`למחוק את שורה ${r + 1}?`)) return;
+        rows.splice(r, 1);
+        if (!rows.length) rows.push(emptyRow());
+        draw();
+      }));
+    tr.append(num, resultCell(row, r), ...shown.map((field, c) => cell(row, r, field, c)));
+    return tr;
+  }));
+  const left = FIELDS.filter(f => f.extra && !added.has(f.label));
+  $("menu").replaceChildren(...left.map(field => {
+    const add = Object.assign(document.createElement("button"), { type: "button", textContent: "+ " + field.label });
+    add.addEventListener("click", () => {
+      added.add(field.label);
+      draw();
+      document.querySelector(`[data-at="0,${columns().indexOf(field)}"]`)?.focus();
+    });
+    return add;
+  }));
+  if (!left.length) $("menu").textContent = "כל השדות נוספו.";
+}
+
+// Excel puts tabs between cells, and quotes a cell that holds a line break
+function cells(text) {
+  const table = [[""]];
+  let quoted = false;
+  text = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  for (let i = 0; i < text.length; i++) {
+    const line = table.at(-1), ch = text[i];
+    if (quoted) {
+      if (ch !== '"') line[line.length - 1] += ch;
+      else if (text[i + 1] === '"') { line[line.length - 1] += '"'; i++; }
+      else quoted = false;
+    } else if (ch === '"' && line.at(-1) === "" && /^"(?:[^"]|"")*"(?=\t|\n|$)/.test(text.slice(i))) quoted = true;
+    else if (ch === "\t") line.push("");
+    else if (ch === "\n") table.push([""]);
+    else line[line.length - 1] += ch;
+  }
+  return table;
+}
+
+function realDate(y, m, d) {
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : null;
+}
+function readDate(text) {
+  let m = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return realDate(+m[1], +m[2], +m[3]);
+  m = text.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})$/);
+  return m ? realDate(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1]) : null;
+}
+
+function paste(e, r, c) {
+  const text = e.clipboardData.getData("text/plain");
+  const field = columns()[c];
+  if (!text.includes("\t") && (!text.trim().includes("\n") || field.kind === "long") && field.kind !== "date") return;
+  e.preventDefault();
+  const table = cells(text);
+  const plain = s => s.replace(/[*"״]/g, "").trim();
+  const known = name => FIELDS.find(f => plain(f.label) === plain(name));
+  // Pasted together with its header row: go by the names, in any order
+  const header = table[0].length > 1 && table[0].every(name => !name.trim() || known(name));
+  let targets = columns().slice(c);
+  if (header) {
+    targets = table.shift().map(known);
+    for (const f of targets) if (f?.extra) added.add(f.label);
+  }
+  const bad = [];
+  let extra = false;
+  table.forEach((line, i) => {
+    const row = rows[r + i] ??= emptyRow();
+    if (row.state) { bad.push(`שורה ${r + i + 1} כבר נשלחה ולא השתנתה`); return; }
+    line.forEach((raw, j) => {
+      const target = targets[j], value = raw.trim();
+      if (!target) { if (value) extra = true; return; }
+      if (target.kind === "check") row[target.label] = /^(כן|true|1|v|✓)$/i.test(value);
+      else if (target.kind === "date") {
+        const date = value ? readDate(value) : "";
+        if (date === null) bad.push(`שורה ${r + i + 1}, ${target.label}: "${value}" לא זוהה כתאריך`);
+        row[target.label] = date ?? "";
+      } else row[target.label] = value;
+    });
+  });
+  if (extra) bad.push("היו בהדבקה יותר עמודות מאשר בטבלה, והעודפות לא נכנסו.");
+  draw();
+  document.querySelector(`[data-at="${r},${c}"]`)?.focus();
+  say(bad.join("\n"), true);
+}
+
+function collect() {
+  const result = [], errors = [];
+  let first = null;
+  rows.forEach((row, r) => {
+    if (!used(row) || row.state) return;
+    const values = [];
+    columns().forEach((field, c) => {
+      const input = document.querySelector(`[data-at="${r},${c}"]`);
+      if (field.kind === "check") return values.push({ ...field, value: row[field.label] });
+      let value = row[field.label].trim(), error = "";
+      if (input.validity.badInput) error = "התאריך לא מלא";
+      else if (field.required && !value) error = "שדה חובה";
+      else if (field.number && value && !/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(value)) error = "צריך להיות מספר";
+      input.toggleAttribute("aria-invalid", false);
+      if (error) {
+        input.setAttribute("aria-invalid", "true");
+        errors.push(`שורה ${r + 1}, ${field.label}: ${error}`);
+        first ??= input;
+      }
+      if (field.number) value = value.replaceAll(",", "");
+      if (value) values.push({ ...field, value });
+    });
+    result.push({ id: row.id, row: r + 1, values });
+  });
+  first?.focus();
+  return { result, errors };
+}
+
+function say(text, bad = false) { $("status").textContent = text; $("status").className = bad ? "bad" : ""; }
+const post = message => window.postMessage({ tag: TAG, from: "site", ...message }, location.origin === "null" ? "*" : location.origin);
+
+$("fill").addEventListener("click", () => {
+  const { result, errors } = collect();
+  if (errors.length) {
+    const more = errors.length > 8 ? `\nועוד ${errors.length - 8}.` : "";
+    return say(errors.slice(0, 8).join("\n") + more, true);
+  }
+  if (!result.length) return say("אין שורות חדשות לשליחה.", true);
+  const ready = result.length === 1 ? "תיק אחד מוכן" : `${result.length} תיקים מוכנים`;
+  if (!extension) return say(`${ready}. היצירה במערכת דורשת את התוסף, והוא לא מותקן בדפדפן הזה.`, true);
+  if (!confirm(result.length === 1 ? "ליצור ולשמור תיק אחד במערכת?" : `ליצור ולשמור ${result.length} תיקים במערכת?`)) return;
+  say("עוברים למערכת…");
+  post({ type: "fill", rows: result });
+});
+
+window.addEventListener("message", e => {
+  if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "extension") return;
+  if (e.data.type === "ready") extension = true;
+  if (e.data.type === "message") say(e.data.text, Boolean(e.data.bad));
+  if (e.data.type === "row") {
+    const row = rows.find(x => x.id === e.data.id);
+    if (!row) return;
+    row.state = e.data.state ?? undefined; // null: nothing was sent, the row is free again
+    row.number = e.data.number;
+    row.text = e.data.text;
+    draw();
+  }
+});
+
+const more = count => { for (let i = 0; i < count; i++) rows.push(emptyRow()); draw(); };
+$("add").addEventListener("click", () => more(1));
+$("add5").addEventListener("click", () => more(5));
+$("clear").addEventListener("click", () => {
+  if (rows.some(used) && !confirm("לנקות את כל הטבלה?")) return;
+  rows = [];
+  more(3);
+  say("");
+});
+window.addEventListener("beforeunload", e => { if (rows.some(used)) e.preventDefault(); });
+more(3);
+post({ type: "hello" });
