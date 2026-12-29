@@ -66,7 +66,7 @@ const Transfers = (() => {
     return { ...emptyRow(), "לקוח": client?.name ?? "", "שם התיק": usual, "תאריך פתיחה": item.date, "השקעה ראשונית": item.amount,
       "יצרן": details["יצרן"] ?? only("יצרן", item.product), "קטגורית השקעה": details["קטגורית השקעה"] ?? only("קטגורית השקעה", item.type),
       "מדיניות השקעה": details["מדיניות השקעה"] ?? "", "נזילות": details["נזילות"] ?? "",
-      "מטבע": coin ? lists["מטבע"]?.find(name => name.startsWith(coin + " - ")) ?? coin : "", "הערות פנימיות": item.remark, item };
+      "מטבע": coin ? lists["מטבע"]?.find(name => name.startsWith(coin + " - ")) ?? coin : "", "הערות": item.remark, item };
   }
   function open(items, known) {
     const fresh = items.map(item => newRow(item, known.get(item)));
@@ -77,7 +77,7 @@ const Transfers = (() => {
     for (const row of fresh) delete row.item;
     rows = rows.filter(row => row.state || used(row)).concat(fresh);
     if (!rows.length) rows.push(emptyRow());
-    for (const label of ["השקעה ראשונית", "הערות פנימיות"]) setColumn({ label }, true);
+    for (const label of ["השקעה ראשונית", "הערות"]) setColumn({ label }, true);
     draw();
   }
 
@@ -85,9 +85,6 @@ const Transfers = (() => {
   let actions = [];
   const busyAction = a => a.state === "waiting" || a.state === "working";
   const NAMES_HERE = { ...NAMES, saved: "בוצע", unsaved: "לא בוצע", exists: "כבר בוצע" };
-  const FIELD = "fibonacci-updater-note-field", OFF = "fibonacci-updater-close-off";
-  const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
-  const store = (key, value) => { try { localStorage.setItem(key, value); } catch { /* lasts until the page is closed */ } };
 
   function add(items, known) {
     actions.push(...items.map(item => {
@@ -184,7 +181,7 @@ const Transfers = (() => {
     tell("פותחים לשוניות, כמה במקביל. לא סוגרים את הדף עד הסוף.");
     post({ type: "fill", rows: ready.map(a => ({ id: a.id, row: actions.indexOf(a) + 1, source: "", values: [], change: {
       code: a.code.trim(), name: chosen(a).name, client: a.client.id,
-      ...(a.does === "close" ? { closeDate: a.date, off: $("close-off").checked } : { note: a.note.trim(), field: $("note-field").value }),
+      ...(a.does === "close" ? { closeDate: a.date } : { note: a.note.trim(), field: "הערות" }),
     } })) });
   }
 
@@ -234,10 +231,6 @@ const Transfers = (() => {
     say([`נטענו מהדוח ${fresh.length} תיקים לפתיחה` + (others.length ? `, ו-${others.length} פעולות בתיקים קיימים, בטבלה שמתחת` : "") + ". עוד לא בוצע כלום. עוברים על השורות ומאשרים.", ...notes].join("\n"), notes.length > 0);
   }
 
-  $("note-field").value = recall(FIELD) ?? "הערות פנימיות";
-  $("note-field").addEventListener("change", e => store(FIELD, e.target.value));
-  $("close-off").checked = recall(OFF) === "1";
-  $("close-off").addEventListener("change", e => store(OFF, e.target.checked ? "1" : "0"));
   $("actions-run").addEventListener("click", run);
   $("actions-report").addEventListener("click", () => download(report(), `פעולות בתיקים ${day(new Date())}.xlsx`));
   $("actions-clear").addEventListener("click", () => {

@@ -173,7 +173,6 @@ td > .icon:hover, td > .icon:focus-visible { color:var(--pop); border-color:var(
 select, #transfers-how input { font:inherit; padding:6px 8px; color:inherit; background:var(--field); border:1px solid var(--field-line); border-radius:min(var(--radius),6px); }
 td select { width:100%; min-width:140px; max-width:300px; height:38px; border:0; border-radius:0; }
 .said { padding:0 9px; font-size:14px; }
-.options { margin:0 0 12px; gap:20px; }
 #actions .result { min-width:190px; white-space:normal; }
 #actions .long textarea { width:340px; }
 .pick select { min-width:230px; }

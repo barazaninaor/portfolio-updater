@@ -306,7 +306,7 @@ const tests = {
     w.eval("loadExcel(file)"); await until(() => w.document.getElementById("transfers-how").open);
     ok(w.document.getElementById("transfers-note").textContent.includes("לפתיחה: 3. לסגירה: 3. להערה: 3. לבחירה שלכם: 2. לא יטופלו: 3."), w.document.getElementById("transfers-note").textContent);
     w.press("transfers-load"); await until(() => w.shown().includes("נטענו מהדוח"));
-    const got = w.eval("rows.map(r => [r['לקוח'], r['שם התיק'], r['יצרן'], r['קטגורית השקעה'], r['תאריך פתיחה'], r['מטבע'], r['השקעה ראשונית'], r['הערות פנימיות']])"), ILS = "ILS - Israeli New Shekel";
+    const got = w.eval("rows.map(r => [r['לקוח'], r['שם התיק'], r['יצרן'], r['קטגורית השקעה'], r['תאריך פתיחה'], r['מטבע'], r['השקעה ראשונית'], r['הערות']])"), ILS = "ILS - Israeli New Shekel";
     equal(got, [["לקוח לדוגמה 8 (8)", "קרן אלפא - דנה כהן", "יצרן 5", "קטגורית השקעה 9", "2026-12-01", ILS, "1000", "הערה מהדוח"], ["לקוח לדוגמה 8 (8)", "קרן אלפא - רון כהן", "יצרן 5", "קטגורית השקעה 9", "2026-12-02", ILS, "2000", "הערה מהדוח"], ["לקוח לדוגמה 10 (10)", "מוצר חדש קופת גמל", "", "", "", ILS, "5", "הערה מהדוח"]]);
     const list = () => w.eval("Transfers.list()"), state = () => [...w.document.querySelectorAll("#actions-body .result")].map(td => td.firstChild.textContent);
     equal(list().map(a => [a.does, a.code]), [["close", "601"], ["close", ""], ["note", "604"], ["note", "601"], ["close", ""], ["note", ""], ["", "601"], ["", "601"]]);
@@ -317,7 +317,7 @@ const tests = {
     w.answer = false; w.press("actions-run"); equal(system.presses, 0, "בלי אישור"); w.answer = true; w.press("actions-run");
     ok(w.asked.at(-1).includes("לסגור 1 תיקים ולהוסיף 2 הערות") && w.asked.at(-1).includes("קרן אלפא (601)"), w.asked.at(-1));
     await until(() => list().filter(a => a.state === "saved").length === 3, 60000, "סיום הפעולות " + JSON.stringify(list().map(a => [a.state, a.text])));
-    const form = id => system.portfolios.find(p => p.id === id).form; equal([form(601)["תאריך סגירה"], form(601)["הערות פנימיות"], form(604)["הערות פנימיות"], form(604)["תאריך סגירה"] ?? ""], ["01-12-2026", "הגדלה 70 שקל, 01/12/2026", "פדיון חלקי 3,000 שקל, 01/12/2026", ""]);
+    const form = id => system.portfolios.find(p => p.id === id).form; equal([form(601)["תאריך סגירה"], form(601)["פעיל"], form(601)["הערות פנימיות"], form(601)["הערות"], form(604)["הערות"], form(604)["תאריך סגירה"] ?? ""], ["01-12-2026", true, "", "הגדלה 70 שקל, 01/12/2026", "פדיון חלקי 3,000 שקל, 01/12/2026", ""]);
     equal(created(), []); equal(system.presses, 3); ok(!w.document.getElementById("actions-report").hidden, "דוח");
   },
   async "דוח העברות: רק שורות שלא מוסתרות, ולפי תאריך"() {
