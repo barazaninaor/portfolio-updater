@@ -1,7 +1,7 @@
 "use strict";
 // Makes and reads small Excel files in the browser, so nothing is sent anywhere.
 // Xlsx.make(name, head, lines, columns): a cell is text, a number, or { date: "yyyy-mm-dd" }. Returns a Blob.
-//   columns, for a file to be filled in: [{ kind: "text" | "date" | "number", options: [values to offer], note: shown when a cell is chosen }]
+//   columns, for a file to be filled in: [{ kind: "text" | "date" | "number" | "code" (digits only), options: [the only values allowed], note: shown when a cell is chosen }]
 // Xlsx.read(file): the first sheet, as rows of text. A date is the number Excel keeps, see Xlsx.day.
 const Xlsx = (() => {
   const bytes = text => new TextEncoder().encode(text);
@@ -48,10 +48,21 @@ const Xlsx = (() => {
     const end = column(head.length - 1) + all.length;
     // The values to offer are kept in a second sheet
     const offered = columns.map((c, at) => ({ ...c, at })).filter(c => c.options?.length);
-    const LISTS = "רשימות", styles = { date: 2, number: 3, text: 4 };
-    const checks = offered.map((c, i) => `<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="${column(c.at)}2:${column(c.at)}1000"><formula1>'${LISTS}'!$${column(i)}$2:$${column(i)}$${c.options.length + 1}</formula1></dataValidation>`).join("")
-      + columns.map((c, at) => (c.note ? `<dataValidation allowBlank="1" showInputMessage="1" promptTitle="${safe(head[at])}" prompt="${safe(c.note)}" sqref="${column(at)}1:${column(at)}1000"/>` : "")).join("");
-    const rules = offered.length + columns.filter(c => c.note).length;
+    const LISTS = "רשימות", styles = { date: 2, number: 3, text: 4, code: 4 };
+    // What each column accepts. Excel refuses anything else that is typed; pasted values are checked by the site.
+    const rule = (c, at) => {
+      const first = column(at) + "2", place = offered.findIndex(o => o.at === at), list = column(place);
+      if (place >= 0) return ['type="list"', `'${LISTS}'!$${list}$2:$${list}$${c.options.length + 1}`, "", "הערך לא נמצא ברשימה. לוחצים על החץ שליד התא ובוחרים ערך."];
+      if (c.kind === "date") return ['type="date" operator="between"', "1", "2958465", "צריך תאריך, למשל 31/12/2026."];
+      if (c.kind === "number") return ['type="decimal" operator="between"', "-1000000000000000", "1000000000000000", "צריך מספר בלבד."];
+      if (c.kind === "code") return ['type="custom"', `AND(ISNUMBER(${first}*1),ISERROR(FIND(".",${first})),ISERROR(FIND("-",${first})))`, "", "צריך מספר תיק, ספרות בלבד."];
+      return null;
+    };
+    const checks = columns.map((c, at) => {
+      const [type, from, to, error] = rule(c, at) ?? [];
+      if (!type && !c.note) return "";
+      return `<dataValidation ${type ?? ""} allowBlank="1"${c.note ? ` showInputMessage="1" promptTitle="${safe(head[at])}" prompt="${safe(c.note)}"` : ""}${type ? ` showErrorMessage="1" errorStyle="stop" errorTitle="ערך לא מתאים" error="${safe(error)}"` : ""} sqref="${column(at)}2:${column(at)}1000">${from ? `<formula1>${safe(from)}</formula1>` : ""}${to ? `<formula2>${to}</formula2>` : ""}</dataValidation>`;
+    }).filter(Boolean);
     const deepest = Math.max(0, ...offered.map(c => c.options.length));
     const listLines = [offered.map(c => head[c.at]), ...Array.from({ length: deepest }, (_, r) => offered.map(c => c.options[r] ?? ""))];
     return zip({
@@ -62,7 +73,7 @@ const Xlsx = (() => {
       "xl/_rels/workbook.xml.rels": `${xml}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${office}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${office}/styles" Target="styles.xml"/>${offered.length ? `<Relationship Id="rId3" Type="${office}/worksheet" Target="worksheets/sheet2.xml"/>` : ""}</Relationships>`,
       // Cell styles: 0 plain, 1 head, 2 date, 3 number, 4 text (keeps leading zeros)
       "xl/styles.xml": `${xml}<styleSheet ${ns}><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17375E"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="4" applyNumberFormat="1"/><xf numFmtId="49" applyNumberFormat="1"/></cellXfs></styleSheet>`,
-      "xl/worksheets/sheet1.xml": `${xml}<worksheet ${ns}><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"${styles[columns[c]?.kind] ? ` style="${styles[columns[c].kind]}"` : ""}/>`).join("")}</cols><sheetData>${all.map((line, r) => `<row r="${r + 1}">${line.map((value, c) => cell(value, column(c) + (r + 1), r ? styles[columns[c]?.kind] ?? 0 : 1)).join("")}</row>`).join("")}</sheetData>${lines.length && !columns.length ? `<autoFilter ref="A1:${end}"/>` : ""}${checks ? `<dataValidations count="${rules}">${checks}</dataValidations>` : ""}</worksheet>`,
+      "xl/worksheets/sheet1.xml": `${xml}<worksheet ${ns}><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"${styles[columns[c]?.kind] ? ` style="${styles[columns[c].kind]}"` : ""}/>`).join("")}</cols><sheetData>${all.map((line, r) => `<row r="${r + 1}">${line.map((value, c) => cell(value, column(c) + (r + 1), r ? styles[columns[c]?.kind] ?? 0 : 1)).join("")}</row>`).join("")}</sheetData>${lines.length && !columns.length ? `<autoFilter ref="A1:${end}"/>` : ""}${checks.length ? `<dataValidations count="${checks.length}">${checks.join("")}</dataValidations>` : ""}</worksheet>`,
     });
   }
 

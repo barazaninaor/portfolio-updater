@@ -322,7 +322,7 @@ const waiting = () => rows.filter(row => used(row) && !row.state);
 function template() {
   const shown = columns();
   return Xlsx.make("תיקים חדשים", shown.map(f => f.label + (f.required ? " *" : "")), waiting().map(row => shown.map(f => excelValue(row, f))), shown.map(f => ({
-    kind: f.kind === "date" ? "date" : f.number ? "number" : "text",
+    kind: f.kind === "source" ? "code" : f.kind === "date" ? "date" : f.number ? "number" : "text",
     options: f.kind === "check" ? ["כן", "לא"] : lists[f.label],
     note: f.kind === "source" ? "מספר שנכתב כאן באקסל לא ממלא את פרטי התיק. כדי לראות אותם באקסל, ממלאים קודם \"העתקה מתיק\" באתר ומורידים את התבנית מחדש. בטעינה לאתר הפרטים החסרים מתמלאים." : "",
   })));
@@ -341,9 +341,10 @@ function download(file, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 $("template").addEventListener("click", () => {
+  const ready = Object.keys(lists).length > 0;
   download(template(), "תבנית תיקים חדשים.xlsx");
   const count = waiting().length;
-  say((count ? `ירדו גם ${count} השורות שמילאתם כאן. ` : "") + "ממלאים שורה לכל תיק, שומרים, ולוחצים \"טעינת אקסל\"." + (Object.keys(lists).length ? "" : "\nהרשימות של המערכת עוד לא נטענו, ולכן אין בקובץ רשימות לבחירה."));
+  say((count ? `ירדו גם ${count} השורות שמילאתם כאן. ` : "") + "ממלאים שורה לכל תיק, שומרים, ולוחצים \"טעינת אקסל\"." + (ready ? "" : "\nבקובץ הזה אין רשימות נפתחות, כי הרשימות של המערכת עוד לא נטענו. לוחצים \"טעינת לקוחות ורשימות\" ומורידים שוב."), !ready);
 });
 
 // Rows of the table that are not in the system yet: they may be the same ones that are in the file

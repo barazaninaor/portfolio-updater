@@ -136,4 +136,4 @@ td > .icon:hover, td > .icon:focus-visible { color:var(--pop); border-color:var(
 #copy-title, #load-title { margin-top:0; }
 
 /* The demo video */
-#demo { display:block; width:100%; max-width:1280px; height:auto; margin:0 auto; border:1px solid var(--line); border-radius:min(var(--radius),6px); background:#000; }
+#demo { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:min(var(--radius),6px); background:#000; }
