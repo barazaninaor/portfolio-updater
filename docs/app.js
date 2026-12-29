@@ -14,6 +14,10 @@ function setColumn(field, on) {
   if (on) shownLabels.add(field.label); else shownLabels.delete(field.label);
   try { localStorage.setItem(COLUMNS, JSON.stringify([...shownLabels])); } catch { /* lasts until the page is closed */ }
 }
+// "סחיר" became a usual column later: show it once to whoever already has a saved choice, and then their choice stands
+try {
+  if (!localStorage.getItem(COLUMNS + "-2")) { setColumn({ label: "סחיר" }, true); localStorage.setItem(COLUMNS + "-2", "1"); }
+} catch { /* nothing is saved */ }
 let rows = [];
 let lists = {}; // label -> the values the system offers, once the extension has read them
 let extension = false;
@@ -223,7 +227,7 @@ function fillFrom(row, values) {
   const start = emptyRow(), filled = {};
   for (const field of FIELDS) {
     const { label } = field;
-    if (field.kind === "source") continue;
+    if (field.kind === "source" || field.fresh) continue;
     let value = values[label];
     // The system's list shows "ILS - Israeli New Shekel", the portfolio only "ILS"
     if (label === "מטבע" && value) value = lists[label]?.find(v => v.startsWith(value + " - "));
@@ -425,6 +429,7 @@ function collect() {
       // A detail that was filled from the other portfolio and then erased is erased in the copy too
       if ((value || row.filled?.[field.label]) && field.kind !== "source") values.push({ ...field, value });
     });
+    for (const field of FIELDS) if (field.fresh && !columns().includes(field)) values.push({ ...field, value: true });
     result.push({ id: row.id, row: r + 1, source, values });
   });
   first?.focus();
