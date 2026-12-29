@@ -8,7 +8,8 @@
     if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "site") return;
     if (e.data.type === "hello") {
       post({ type: "ready", version: chrome.runtime.getManifest().version, manage: true });
-      const { lists } = await chrome.storage.local.get("lists");
+      const { systemLists: lists } = await chrome.storage.local.get("systemLists");
+      chrome.storage.local.remove("lists"); // versions before 0.3.1 mixed up some of the lists
       if (lists) post({ type: "lists", lists, stored: true });
     }
     if (e.data.type === "manage") chrome.runtime.sendMessage({ type: "manage" }).catch(() => {});

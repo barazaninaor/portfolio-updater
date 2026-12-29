@@ -88,14 +88,17 @@
   const valueOf = el => (el.matches("input, textarea") ? el.value : el.textContent).trim();
   // The table's column filters hold options too
   const options = () => all(document, "[role=option]").filter(o => visible(o) && !o.closest("thead"));
+  // The system closes a list only on a full click elsewhere. A list that stays open would be taken for the next field's.
   async function closeLists() {
-    if (options().length) fire(document.body, "mousedown", MouseEvent);
-    await until(() => !options().length, 2000); // all the form's lists share one id, so an old one must be gone first
+    if (!options().length) return true;
+    const form = all(document, "[role=dialog]").filter(visible).at(-1);
+    if (form) press(form.querySelector(".p-dialog-title, .p-dialog-header") ?? form);
+    return until(() => !options().length, 3000);
   }
 
   // code: choose by the number in parentheses instead of by the text
   async function choose(el, value, code = false) {
-    await closeLists();
+    if (!await closeLists()) return "רשימה של שדה קודם נשארה פתוחה";
     enter(el);
     if (editable(el)) type(el, value); else press(el);
     const find = () => {
@@ -322,7 +325,7 @@
     const el = findControl(form, field);
     if (!el || locked(el)) return [];
     el.scrollIntoView({ block: "center" });
-    await closeLists();
+    if (!await closeLists()) return [];
     enter(el);
     // Only the field's own arrow. The + beside it adds a value to the system and must not be pressed.
     press(el.closest(".p-autocomplete")?.querySelector(".p-autocomplete-dropdown") ?? el);

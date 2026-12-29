@@ -83,7 +83,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     chrome.storage.session.remove(key(sender.tab.id)).then(() => {
       const { lists, state, number } = message.report;
       const read = lists && Object.keys(lists).length;
-      if (read) chrome.storage.local.set({ lists });
+      if (read) chrome.storage.local.set({ systemLists: lists });
       report(message.siteTab, message.report);
       // Nothing left to do there. A tab that needs a look stays open.
       if (read || (state === "saved" && number)) chrome.tabs.remove(sender.tab.id).catch(() => {});
