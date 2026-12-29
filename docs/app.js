@@ -18,6 +18,7 @@ let rows = [];
 let lists = {}; // label -> the values the system offers, once the extension has read them
 let extension = false;
 let batch = []; // the rows of the last sending
+const made = new Map(); // the portfolios made since the page was opened, for the Excel report
 
 const columns = () => FIELDS.filter(f => f.required || shownLabels.has(f.label));
 const emptyRow = () => ({ id: crypto.randomUUID(), ...Object.fromEntries(FIELDS.map(f => [f.label, f.kind === "check" ? Boolean(f.on) : ""])) });
@@ -336,7 +337,11 @@ $("fill").addEventListener("click", () => {
   say("פותחים לשונית לכל תיק…");
   // Taken at once, so a second click cannot send them again
   batch = result.map(({ id }) => rows.find(row => row.id === id));
-  for (const row of batch) { row.state = "working"; delete row.text; }
+  for (const row of batch) {
+    row.state = "working"; delete row.text;
+    // The full text from the lists, such as the client with its number
+    for (const v of result.find(x => x.id === row.id).values) if (v.kind === "list") row[v.label] = v.value;
+  }
   draw();
   post({ type: "fill", rows: result });
 });
@@ -396,6 +401,36 @@ function summarize() {
   say(lines.join("\n"), lines.length > 1);
 }
 
+// Only what was really made: saved, or stopped midway with a number
+function remember(row) {
+  if (row.state !== "saved" && !(row.state === "check" && row.number)) return;
+  made.set(row.number ?? row.id, { ...row, at: new Date() });
+  $("report").hidden = false;
+}
+const two = n => String(n).padStart(2, "0");
+const day = date => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+function report() {
+  const list = [...made.values()];
+  const start = emptyRow();
+  const fields = FIELDS.filter(f => f.required || f.kind === "source" || list.some(row => row[f.label] !== start[f.label]));
+  const cellOf = (row, field) => {
+    const value = row[field.label];
+    if (field.kind === "check") return value ? "כן" : "לא";
+    if (!value.trim()) return "";
+    if (field.kind === "date") return { date: value };
+    if (field.kind === "source") return value.trim(); // a code, not an amount
+    return field.number ? Number(value.replaceAll(",", "")) : value.trim();
+  };
+  return Xlsx.make("תיקים שנפתחו", ["קוד תיק", "סטטוס", ...fields.map(f => f.label), "תאריך יצירה", "שעת יצירה", "הודעה"],
+    list.map(row => [row.number ?? "", row.number ? NAMES[row.state] : "נשמר, הקוד לא זוהה", ...fields.map(f => cellOf(row, f)),
+      { date: day(row.at) }, `${two(row.at.getHours())}:${two(row.at.getMinutes())}`, row.text ?? ""]));
+}
+$("report").addEventListener("click", () => {
+  const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(report()), download: `תיקים שנפתחו ${day(new Date())}.xlsx` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+});
+
 window.addEventListener("message", e => {
   if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "extension") return;
   if (e.data.type === "ready") { extension = true; showExtension(e.data.version, e.data.manage, e.data.reload); }
@@ -425,6 +460,7 @@ window.addEventListener("message", e => {
     row.state = e.data.state ?? undefined; // null: nothing was sent, the row is free again
     row.number = e.data.number;
     row.text = e.data.text;
+    remember(row);
     draw();
     summarize();
   }

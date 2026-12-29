@@ -44,8 +44,8 @@ async function start(tabId, job, siteTab) {
   }
 }
 
-// One tab for each job, all in a window of their own. Returns an error for the user, or "".
-async function open(jobs, siteTab) {
+// One tab for each job, beside the site and in its window. The site stays in front. Returns an error for the user, or "".
+async function open(jobs, site) {
   const { url } = await chrome.storage.local.get("url");
   if (!url) { chrome.runtime.openOptionsPage(); return "קודם מגדירים את כתובת המערכת, בדף שנפתח."; }
   const { protocol, hostname } = new URL(url);
@@ -54,8 +54,11 @@ async function open(jobs, siteTab) {
     return "צריך לאשר לתוסף גישה למערכת, בדף שנפתח.";
   }
   const urls = await Promise.all(jobs.map(job => address(!job.row?.source)));
-  const { tabs } = await chrome.windows.create({ url: urls, state: "maximized" });
-  jobs.forEach((job, i) => start(tabs[i].id, job, siteTab));
+  const tabs = [];
+  for (const [i, url] of urls.entries()) {
+    tabs.push(await chrome.tabs.create({ url, windowId: site.windowId, index: site.index + 1 + i, openerTabId: site.id, active: false }));
+  }
+  jobs.forEach((job, i) => start(tabs[i].id, job, site.id));
   return "";
 }
 
@@ -82,6 +85,13 @@ async function source(code) {
   const values = {};
   for (const [label, name] of Object.entries(GENERAL)) if (["string", "boolean"].includes(typeof full[name]) && full[name] !== "") values[label] = full[name];
   return { values };
+}
+
+// Back to the site, unless the user is looking at something else
+async function close(tabId, siteTab) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab?.active) await chrome.tabs.update(siteTab, { active: true }).catch(() => {});
+  chrome.tabs.remove(tabId).catch(() => {});
 }
 
 // Stuck tabs are shown in turn, each long enough to move on
@@ -121,7 +131,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.type === "fill" || message.type === "lists") {
     if (!sender.url?.startsWith(SITE)) return false;
     const jobs = message.type === "fill" ? message.rows.map(row => ({ row })) : [{ fields: message.fields }];
-    open(jobs, sender.tab.id).then(respond, error => { console.warn(error); respond("פתיחת הלשוניות נכשלה."); });
+    open(jobs, sender.tab).then(respond, error => { console.warn(error); respond("פתיחת הלשוניות נכשלה."); });
     return true;
   }
   // Chrome does not draw hidden tabs, so a tab that is stuck asks to be shown for a moment
@@ -133,8 +143,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       const read = lists && Object.keys(lists).length;
       if (read) chrome.storage.local.set({ systemLists: lists });
       report(message.siteTab, message.report);
-      // Nothing left to do there. A tab that needs a look stays open.
-      if (read || (state === "saved" && number)) chrome.tabs.remove(sender.tab.id).catch(() => {});
+      // Nothing left to do there, or nothing was made. Only a tab that needs a look stays open.
+      if (read || (state === "saved" && number) || state === null) close(sender.tab.id, message.siteTab);
     });
   }
   return false;
