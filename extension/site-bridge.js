@@ -13,6 +13,13 @@
       if (lists) post({ type: "lists", lists, stored: true });
     }
     if (["manage", "reload"].includes(e.data.type)) chrome.runtime.sendMessage({ type: e.data.type }).catch(() => {});
+    if (e.data.type === "source") {
+      const { id, code } = e.data;
+      let answer;
+      try { answer = await chrome.runtime.sendMessage({ type: "source", code }); }
+      catch { answer = { error: "התוסף עודכן. צריך לרענן את הדף." }; }
+      return post({ type: "source", id, code, ...answer });
+    }
     if (!["fill", "lists"].includes(e.data.type)) return;
     let error;
     try { error = await chrome.runtime.sendMessage({ type: e.data.type, rows: e.data.rows, fields: e.data.fields }); }

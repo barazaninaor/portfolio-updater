@@ -55,6 +55,7 @@ function cell(row, r, field, c) {
     input.removeAttribute("aria-invalid");
   });
   input.addEventListener("paste", e => paste(e, r, c));
+  if (field.kind === "source") input.addEventListener("change", () => askSource(row));
   td.append(input);
   return td;
 }
@@ -123,6 +124,34 @@ function draw() {
   if (!left.length) $("menu").textContent = "כל השדות נוספו.";
 }
 
+// Asks the extension for the general details of the portfolio to copy
+function askSource(row) {
+  const code = row[SOURCE].trim();
+  if (row.state || !extension || (code && !/^\d+$/.test(code)) || code === (row.from ?? "")) return;
+  row.from = code;
+  if (!code) return fillFrom(row, {});
+  say(`קוראים את הפרטים של תיק ${code}…`);
+  post({ type: "source", id: row.id, code });
+}
+// row.filled: what came from the other portfolio. Anything typed by the user is left as it is.
+function fillFrom(row, values) {
+  const start = emptyRow(), filled = {};
+  for (const field of FIELDS) {
+    const { label } = field;
+    const untouched = row[label] === start[label] || row[label] === row.filled?.[label];
+    if (!untouched || field.kind === "source") continue;
+    let value = values[label];
+    // The system's list shows "ILS - Israeli New Shekel", the portfolio only "ILS"
+    if (label === "מטבע" && value) value = lists[label]?.find(v => v.startsWith(value + " - "));
+    if (value !== undefined) filled[label] = value;
+    row[label] = value ?? start[label];
+  }
+  row.filled = filled;
+  const at = document.activeElement?.dataset?.at;
+  draw();
+  if (at) document.querySelector(`[data-at="${at}"]`)?.focus();
+}
+
 // Excel puts tabs between cells, and quotes a cell that holds a line break
 function cells(text) {
   const table = [[""]];
@@ -188,6 +217,7 @@ function paste(e, r, c) {
   draw();
   document.querySelector(`[data-at="${r},${c}"]`)?.focus();
   say(bad.join("\n"), true);
+  table.forEach((line, i) => askSource(rows[r + i]));
 }
 
 const same = text => text.replace(/["'״׳“”’]/g, "").replace(/\s+/g, " ").trim().toLowerCase(); // as in fill.js
@@ -204,10 +234,10 @@ function collect() {
       if (field.kind === "check") return values.push({ ...field, value: row[field.label] });
       let value = row[field.label].trim(), error = "";
       if (input.validity.badInput) error = "התאריך לא מלא";
-      else if (field.required && !value && (field.always || !source)) error = "שדה חובה";
+      else if (field.required && !value && (field.always || !source || row.filled?.[field.label])) error = "שדה חובה";
       else if (field.number && value && !/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(value)) error = "צריך להיות מספר";
       else if (field.kind === "source" && value && !/^\d+$/.test(value)) error = "צריך להיות מספר תיק";
-      else if (field.kind === "list" && value && lists[field.label]) {
+      else if (field.kind === "list" && value && lists[field.label] && value !== row.filled?.[field.label]) {
         // The system shows "name (number)". The name alone is enough when only one has it.
         const exact = lists[field.label].filter(v => same(v) === same(value));
         const found = exact.length ? exact : lists[field.label].filter(v => same(v).replace(/ ?\([^()]*\)$/, "") === same(value));
@@ -221,7 +251,8 @@ function collect() {
         first ??= input;
       }
       if (field.number) value = value.replaceAll(",", "");
-      if (value && field.kind !== "source") values.push({ ...field, value });
+      // A detail that was filled from the other portfolio and then erased is erased in the copy too
+      if ((value || row.filled?.[field.label]) && field.kind !== "source") values.push({ ...field, value });
     });
     result.push({ id: row.id, row: r + 1, source, values });
   });
@@ -319,6 +350,13 @@ window.addEventListener("message", e => {
     draw();
     const missing = FIELDS.filter(f => f.kind === "list" && !lists[f.label]).map(f => f.label);
     if (!e.data.stored) say(`נטענו ${lists["לקוח"]?.length ?? 0} לקוחות.` + (missing.length ? `\nלא נטענו: ${missing.join(", ")}.` : ""), !lists["לקוח"]);
+  }
+  if (e.data.type === "source") {
+    const row = rows.find(x => x.id === e.data.id);
+    if (!row || row.state || row[SOURCE].trim() !== e.data.code) return;
+    if (e.data.error) { delete row.from; return say(`שורה ${rows.indexOf(row) + 1}: ${e.data.error}`, true); }
+    fillFrom(row, e.data.values);
+    say(`הפרטים הכלליים של תיק ${e.data.code} מולאו בשורה ${rows.indexOf(row) + 1}. נשאר למלא לקוח, שם תיק, תאריך פתיחה והשקעה ראשונית.`);
   }
   if (e.data.type === "message") say(e.data.text, Boolean(e.data.bad));
   if (e.data.type === "row") {

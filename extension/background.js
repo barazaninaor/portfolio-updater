@@ -59,6 +59,31 @@ async function open(jobs, siteTab) {
   return "";
 }
 
+// The general details of a portfolio, by the names in the form. What belongs to its client only is never passed on.
+const GENERAL = {
+  "יצרן": "investmentInstitution", "קטגורית השקעה": "investmentCategory", "מטבע": "currencyCode", "מדיניות השקעה": "investmentPolicy",
+  "נזילות": "liquidity", "מסלול השקעה": "investmentTrack", "סוג השקעה": "investmentType", "תוכנית": "program", "מיסוי": "taxTrack",
+  "פעיל": "portfolioStatus", "סחיר": "tradable", "פורטפוליו סינטטי": "syntheticPortfolio", "תיק אחוזוני": "percentageWeighted", "תשואה": "yield",
+  "190": "oneNinety", "עמלות לקבל": "receiveCommissions", "חלוקות": "distributions", "הוסף תיק לדוח": "addPortfolioToReport",
+  "סנכרן נכסים לתיק": "syncAssetsToPortfolios", "חיוב עמלות שירות": "payServiceFee",
+};
+async function source(code) {
+  const { url } = await chrome.storage.local.get("url");
+  if (!url) return { error: "קודם מגדירים את כתובת המערכת, בדף של התוסף." };
+  const get = async path => {
+    const response = await fetch(`${new URL(url).origin}/api/investment-portfolios${path}`, { credentials: "include" });
+    if (!response.ok) throw new Error("source " + response.status);
+    return response.json();
+  };
+  const query = new URLSearchParams({ take: 5, skip: 0, "filters[id__number]": code });
+  const listed = (await get("?" + query)).rows.find(p => p.id === Number(code));
+  if (!listed) return { error: `תיק ${code} לא נמצא במערכת.` };
+  const full = { ...await get("/" + Number(code)), ...listed };
+  const values = {};
+  for (const [label, name] of Object.entries(GENERAL)) if (["string", "boolean"].includes(typeof full[name]) && full[name] !== "") values[label] = full[name];
+  return { values };
+}
+
 // Stuck tabs are shown in turn, each long enough to move on
 const waiting = new Set();
 let showing = false;
@@ -88,6 +113,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   // Reads the extension's files again from its folder. Not while a portfolio is being made.
   if (message.type === "reload" && sender.url?.startsWith(SITE)) {
     chrome.storage.session.get(null).then(jobs => { if (!Object.keys(jobs).length) chrome.runtime.reload(); });
+  }
+  if (message.type === "source" && sender.url?.startsWith(SITE)) {
+    source(message.code).then(respond, error => { console.warn(error); respond({ error: "לא הצלחנו לקרוא את התיק. בדקו שאתם מחוברים למערכת." }); });
+    return true;
   }
   if (message.type === "fill" || message.type === "lists") {
     if (!sender.url?.startsWith(SITE)) return false;

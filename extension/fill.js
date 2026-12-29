@@ -213,6 +213,47 @@
     return 0;
   }
 
+  async function write(path, method, body) {
+    const response = await fetch(`${location.origin}/api/${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error(`${method} ${path} ${response.status}`);
+  }
+
+  // The system copies the daily values too. Only one opening line is kept, with the row's date and amount.
+  // Without an amount all are deleted. Works by line numbers, each checked to belong to the copy. Returns a note or "".
+  const VALUES = ["portfolio-monthly-values", "asset-monthly-values"]; // the daily values, by their name in the system
+  const OLD = ["yield", "bgnYrsYield", "totalYield", "profit", "tax", "deposits", "withdrawal", "dividend", "managementFee",
+    "depositManagementFee", "pcls", "severance", "notes", "quantity", "sourceValue", "sourceYield", "sourceDeposit", "sourceDividend", "sourceWithdrawal"];
+  async function resetValues(code, date, amount) {
+    let note = "";
+    const lines = async kind => {
+      const found = await read(kind, { sortBy: "date", sortOrder: "desc", take: 5000, skip: 0, "filters[portfolioId__number]": code });
+      if (found.some(line => line.portfolioId !== code)) throw new Error("Values of another portfolio");
+      return found;
+    };
+    for (const kind of VALUES) { // in this order: deleting a portfolio's value also deletes its assets' values of that day
+      const before = await lines(kind);
+      const keep = amount === "" ? [] : before.filter(line => line.date === before[0].date);
+      if (kind === VALUES[0]) keep.splice(1);
+      const ids = before.filter(line => !keep.includes(line)).map(line => line.id);
+      if (ids.length) await write(kind + "/bulk-delete", "POST", { ids });
+      // The amount cannot be divided between several assets, so their values are left empty
+      const each = keep.length > 1 ? null : Number(amount);
+      if (keep.length > 1) note = "בתיק כמה נכסים, וצריך להזין את השווי של כל אחד בשווי נכס יומי";
+      for (const { id } of keep) {
+        const response = await fetch(`${location.origin}/api/${kind}/${id}`);
+        if (!response.ok) throw new Error(kind + " " + response.status);
+        const line = await response.json();
+        for (const name of OLD) if (name in line) line[name] = null;
+        if ("sourceFileLink" in line) line.sourceFileLink = [];
+        await write(`${kind}/${id}`, "PATCH", { ...line, date, value: each });
+      }
+      const after = await lines(kind);
+      const right = line => line.date.slice(0, 10) === date && (each === null ? line.value === null : Number(line.value) === each);
+      if (after.length !== keep.length || !after.every(right)) throw new Error("Values were not updated: " + kind);
+    }
+    return note;
+  }
+
   let say = () => {};
   const stopped = () => !document.getElementById("portfolio-fill");
   function panel() {
@@ -320,7 +361,17 @@
     if (!saved) return { state: "check", number, text: "העדכון נשמר, אבל לא הצלחנו לוודא שפרטי התיק המקורי נמחקו" };
     const left = clear.filter(({ label }) => { const v = saved[PERSONAL[label]]; return v && Number(v) !== 0; }).map(f => f.label);
     if (left.length) { say(`תיק ${code}: נשארו פרטים מתיק ${row.source}:`, left); return failed("לא נמחקו: " + left.join(", ")); }
-    return { state: "saved", number };
+    // Deletes only from the portfolio this row has just made
+    if (clean(saved.portfolioName) !== clean(value(row, "שם התיק")) || Date.now() - new Date(saved.createdAt) > 864e5) return failed("השוויים לא נוקו, כי לא הצלחנו לוודא שזה התיק החדש");
+    say(`תיק ${code}: מנקה את השוויים`);
+    try {
+      const note = await resetValues(code, value(row, "תאריך פתיחה"), row.values.find(v => v.label === "השקעה ראשונית")?.value ?? "");
+      return note ? { state: "saved", number, text: note } : { state: "saved", number };
+    } catch (e) {
+      console.warn("fibonacci-updater:", e);
+      say(`תיק ${code}: ניקוי השוויים לא הושלם`);
+      return failed("ניקוי השוויים לא הושלם. צריך לבדוק את שווי תיק יומי ושווי נכס יומי");
+    }
   }
 
   // Every value of one dropdown. Long lists may draw only the part in view, so scroll through it.
