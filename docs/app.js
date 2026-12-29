@@ -134,8 +134,8 @@ function draw() {
 const MOST = 200;
 function rowNumbers(text) {
   const found = new Set();
-  for (const part of text.split(/[\s,;]+(?![-–]|$)/).map(p => p.replace(/\s/g, "")).filter(Boolean)) {
-    const m = part.match(/^(\d+)(?:[-–](\d+))?,?$/);
+  for (const part of text.replace(/\s*[-–]\s*/g, "-").split(/[\s,;]+/).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:-(\d+))?$/);
     if (!m) return null;
     const [from, to] = [+m[1], +(m[2] ?? m[1])].sort((a, b) => a - b);
     if (from < 1 || to > MOST) return null;
