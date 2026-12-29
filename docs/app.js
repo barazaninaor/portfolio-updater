@@ -516,6 +516,14 @@ $("reload").addEventListener("click", () => {
 $("manage").addEventListener("click", () => post({ type: "manage" }));
 setTimeout(() => { if (!extension) showExtension(); }, 1500);
 
+// Two demo videos: one filmed in the blossom theme, and one for all the others
+function showDemo() {
+  const demo = $("demo"), name = Theme.current() === "blossom" ? "demo-blossom." : "demo.";
+  if (demo.getAttribute("src").startsWith(name)) return;
+  for (const file of ["poster", "src"]) demo.setAttribute(file, demo.getAttribute(file).replace(/^demo(-blossom)?\./, name));
+}
+showDemo();
+
 function drawHeader() {
   const svg = document.querySelector(".logo svg");
   svg.setAttribute("viewBox", Logo.viewBox);
@@ -530,6 +538,7 @@ function drawHeader() {
     choice.setAttribute("aria-pressed", id === Theme.current());
     choice.addEventListener("click", () => {
       Theme.set(id);
+      showDemo();
       for (const other of list.children) other.setAttribute("aria-pressed", other === choice);
     });
     list.append(choice);

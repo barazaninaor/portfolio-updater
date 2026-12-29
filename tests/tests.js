@@ -267,6 +267,15 @@ const tests = {
     for (const url of [SITE, copy]) { ok((await from(url))?.values, url); for (const list of [manifest.host_permissions, manifest.content_scripts[0].matches]) ok(list.includes(url + "*"), "manifest: " + url); }
     equal(await from("https://barazaninaor.github.io/other/"), undefined, "אתר אחר");
   },
+  async "סרטון הדגמה לפי העיצוב"() {
+    const key = "yearly-report-theme", w = await site(), d = w.document, demo = d.getElementById("demo"), pick = name => [...d.querySelectorAll("#theme-list button")].find(b => b.textContent === name).click();
+    const shown = () => ["poster", "src"].map(a => demo.getAttribute(a).split("?")[0]), blossom = ["demo-blossom.jpg", "demo-blossom.mp4"], usual = ["demo.jpg", "demo.mp4"];
+    try {
+      pick("פריחה"); equal(shown(), blossom); pick("זהב"); equal(shown(), usual); pick("פריחה");
+      const again = (await site()).document.getElementById("demo"); equal(again.getAttribute("src").split("?")[0], blossom[1], "אחרי טעינה מחדש");
+      for (const file of [...blossom, ...usual]) ok((await fetch("../docs/" + file, { method: "HEAD" })).ok, file);
+    } finally { localStorage.removeItem(key); }
+  },
   async "קוד כניסה: בלי קוד נכון האתר מוסתר"() {
     localStorage.removeItem("fibonacci-updater-access"); const d = (await browser.frame("../docs/index.html")).contentDocument, hidden = () => [d.getElementById("gate").hidden, d.getElementById("inside").hidden];
     equal(hidden(), [false, true]); d.getElementById("gate-code").value = "wrong"; d.querySelector("#gate button").click();
