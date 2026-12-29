@@ -7,10 +7,11 @@
   window.addEventListener("message", async e => {
     if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "site") return;
     if (e.data.type === "hello") {
-      post({ type: "ready" });
+      post({ type: "ready", version: chrome.runtime.getManifest().version, manage: true });
       const { lists } = await chrome.storage.local.get("lists");
       if (lists) post({ type: "lists", lists, stored: true });
     }
+    if (e.data.type === "manage") chrome.runtime.sendMessage({ type: "manage" }).catch(() => {});
     if (!["fill", "lists"].includes(e.data.type)) return;
     let error;
     try { error = await chrome.runtime.sendMessage({ type: e.data.type, rows: e.data.rows, fields: e.data.fields }); }

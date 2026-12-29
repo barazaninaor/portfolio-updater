@@ -219,7 +219,7 @@ function collect() {
   return { result, errors };
 }
 
-function say(text, bad = false) { $("status").textContent = text; $("status").className = bad ? "bad" : ""; }
+function say(text, bad = false) { $("status").textContent = text; $("status").className = bad ? "msg warn" : "msg"; }
 const post = message => window.postMessage({ tag: TAG, from: "site", ...message }, location.origin === "null" ? "*" : location.origin);
 
 $("fill").addEventListener("click", () => {
@@ -240,6 +240,46 @@ $("fill").addEventListener("click", () => {
   post({ type: "fill", rows: result });
 });
 
+// Versions before 0.3.0 do not tell their number
+function showExtension(version = "0", canManage = false) {
+  const parts = text => text.split(".").map(Number);
+  const mine = parts(version), at = parts(LATEST).findIndex((n, i) => n !== (mine[i] ?? 0));
+  const old = at >= 0 && (mine[at] ?? 0) < parts(LATEST)[at];
+  $("extension-state").textContent = !extension ? "התוסף לא מותקן בדפדפן הזה, ובלעדיו אי אפשר ליצור תיקים במערכת."
+    : old ? `יש גרסה חדשה לתוסף, ${LATEST}. צריך לעדכן לפי השלבים כאן.` : `התוסף מחובר ומעודכן, גרסה ${version}.`;
+  $("extension-state").className = !extension || old ? "msg warn" : "note";
+  $("manage").hidden = !canManage;
+  $("how-update").hidden = !extension;
+  $("how-update").open = extension && old;
+  $("how-install").open = !extension;
+}
+$("manage").addEventListener("click", () => post({ type: "manage" }));
+setTimeout(() => { if (!extension) showExtension(); }, 1500);
+
+function drawHeader() {
+  const svg = document.querySelector(".logo svg");
+  svg.setAttribute("viewBox", Logo.viewBox);
+  svg.firstChild.setAttribute("d", Logo.path);
+  const list = $("theme-list"), toggle = $("themes").querySelector("button");
+  const open = on => { list.hidden = !on; toggle.setAttribute("aria-expanded", on); };
+  for (const { id, label, colors } of Theme.LIST) {
+    const choice = Object.assign(document.createElement("button"), { type: "button" });
+    const swatch = Object.assign(document.createElement("span"), { className: "swatch" });
+    swatch.append(...colors.map(color => { const i = document.createElement("i"); i.style.background = color; return i; }));
+    choice.append(swatch, label);
+    choice.setAttribute("aria-pressed", id === Theme.current());
+    choice.addEventListener("click", () => {
+      Theme.set(id);
+      for (const other of list.children) other.setAttribute("aria-pressed", other === choice);
+    });
+    list.append(choice);
+  }
+  toggle.addEventListener("click", () => open(list.hidden));
+  document.addEventListener("pointerdown", e => { if (!$("themes").contains(e.target)) open(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !list.hidden) { open(false); toggle.focus(); } });
+}
+drawHeader();
+
 function summarize() {
   const saved = batch.filter(row => row.state === "saved").length;
   const lines = [`נשמרו ${saved} מתוך ${batch.length} תיקים.`];
@@ -249,7 +289,7 @@ function summarize() {
 
 window.addEventListener("message", e => {
   if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "extension") return;
-  if (e.data.type === "ready") extension = true;
+  if (e.data.type === "ready") { extension = true; showExtension(e.data.version, e.data.manage); }
   if (e.data.type === "lists") {
     lists = { ...e.data.lists };
     $("lists").replaceChildren(...Object.entries(lists).map(([label, values]) => {

@@ -68,6 +68,8 @@ async function edit(tabId, { row, code, siteTab }) {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!sender.tab) return false;
+  // A site cannot link to this page, an extension can open it
+  if (message.type === "manage" && sender.url?.startsWith(SITE)) chrome.tabs.create({ url: "chrome://extensions/?id=" + chrome.runtime.id });
   if (message.type === "fill" || message.type === "lists") {
     if (!sender.url?.startsWith(SITE)) return false;
     const jobs = message.type === "fill" ? message.rows.map(row => ({ row })) : [{ fields: message.fields }];

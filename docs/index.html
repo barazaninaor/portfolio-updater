@@ -4,29 +4,69 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>יצירת תיקי השקעות</title>
+<title>Bulk Portfolio</title>
 <link rel="icon" href="data:,">
 <!-- Raise v on every change, so browsers do not mix old and new files -->
-<link rel="stylesheet" href="style.css?v=5">
+<script src="update.js?v=6"></script>
+<script src="theme.js?v=6"></script>
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <main>
-  <h1>יצירת תיקי השקעות</h1>
+  <div class="top">
+    <div class="themes" id="themes">
+      <button type="button" aria-expanded="false" aria-controls="theme-list">עיצוב</button>
+      <div id="theme-list" role="group" aria-label="ערכת צבעים" hidden></div>
+    </div>
+    <h1 class="logo"><svg role="img" aria-label="Bulk Portfolio"><path fill-rule="evenodd"/></svg></h1>
+  </div>
   <div class="columns">
     <div class="work">
       <section>
+        <h2>תיקים חדשים</h2>
         <p class="note">כל שורה היא תיק. שדות עם * הם חובה. אפשר להדביק כמה שורות ישר מאקסל.<br>עם מספר ב"העתקה מתיק", הפרטים הכלליים מגיעים מהתיק ההוא, וצריך למלא רק לקוח, שם תיק ותאריך פתיחה. פרטי בנק, סכומים, מזהים והערות שנשארו ריקים יימחקו מההעתק.</p>
         <div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
-        <div class="actions">
+        <div class="row">
           <button type="button" id="add">+ שורה</button>
           <button type="button" id="add5">+ 5 שורות</button>
           <button type="button" id="clear">ניקוי הטבלה</button>
         </div>
+        <div class="row">
+          <button type="button" class="primary" id="fill">יצירה במערכת</button>
+          <button type="button" id="load">טעינת לקוחות ורשימות</button>
+        </div>
+        <div id="lists" hidden></div>
+        <div id="status" class="msg" role="status"></div>
       </section>
-      <div class="actions"><button type="button" class="primary" id="fill">יצירה במערכת</button>
-        <button type="button" id="load">טעינת לקוחות ורשימות</button></div>
-      <div id="lists" hidden></div>
-      <div id="status" role="status"></div>
+      <section>
+        <h2>התוסף לכרום</h2>
+        <p id="extension-state" role="status">בודקים אם התוסף מותקן…</p>
+        <button type="button" id="manage" hidden>פתיחת דף התוספים</button>
+        <details id="how-update">
+          <summary>איך מעדכנים את התוסף</summary>
+          <div>
+            <ol>
+              <li><a href="fibonacci-updater-extension.zip" download>מורידים את הגרסה החדשה</a>, לוחצים על הקובץ לחיצה ימנית ובוחרים "חלץ הכל".</li>
+              <li>מעתיקים את הקבצים שחולצו אל התיקייה שממנה התוסף מותקן, ומאשרים להחליף את הקיימים. לא זוכרים איפה היא? בדף התוספים לוחצים "פרטים" בכרטיס "יצירת תיקי השקעות", והיא כתובה תחת "מקור".</li>
+              <li>בדף התוספים, <bdi>chrome://extensions</bdi>, לוחצים בכרטיס של התוסף על סמל הרענון, החץ העגול.</li>
+              <li>חוזרים לכאן ומרעננים את הדף. צריך להופיע למעלה שהתוסף מעודכן.</li>
+            </ol>
+            <p class="note">התקנתם ישר מתיקיית הפרויקט ברשת? הקבצים שם כבר מעודכנים, ומספיקים שלבים 3 ו-4. לא מסירים את התוסף כדי לעדכן, כי אז נמחקות כתובת המערכת והרשימות שנטענו.</p>
+          </div>
+        </details>
+        <details id="how-install">
+          <summary>איך מתקינים בפעם הראשונה</summary>
+          <div>
+            <ol>
+              <li><a href="fibonacci-updater-extension.zip" download>מורידים את התוסף</a>, לוחצים על הקובץ לחיצה ימנית, בוחרים "חלץ הכל" ושומרים בתיקייה קבועה. אם מוחקים או מעבירים אותה, התוסף מפסיק לעבוד.</li>
+              <li>מעתיקים את הכתובת <bdi>chrome://extensions</bdi> לשורת הכתובת, ומפעילים בפינה "מצב מפתח".</li>
+              <li>לוחצים על טעינת פריט unpacked ובוחרים את התיקייה שרואים בתוכה את הקובץ <bdi>manifest.json</bdi>.</li>
+              <li>לוחצים על סמל התוסף ליד שורת הכתובת. אם לא רואים אותו, לוחצים קודם על סמל הפאזל. בדף שנפתח מדביקים את הכתובת של "הגדרת תיקים" במערכת, שומרים ומאשרים.</li>
+              <li>חוזרים לכאן ומרעננים את הדף.</li>
+            </ol>
+          </div>
+        </details>
+      </section>
     </div>
     <aside>
       <section>
@@ -36,7 +76,9 @@
     </aside>
   </div>
 </main>
-<script src="fields.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="version.js?v=6"></script>
+<script src="logo.js?v=6"></script>
+<script src="fields.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

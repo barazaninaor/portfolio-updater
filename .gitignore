@@ -4,3 +4,4 @@
 *.xlsx
 *.csv
 *.zip
+!docs/fibonacci-updater-extension.zip
