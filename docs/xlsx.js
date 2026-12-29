@@ -1,7 +1,7 @@
 "use strict";
 // Makes and reads small Excel files in the browser, so nothing is sent anywhere.
 // Xlsx.make(name, head, lines, columns): a cell is text, a number, or { date: "yyyy-mm-dd" }. Returns a Blob.
-//   columns, for a file to be filled in: [{ kind: "text" | "date" | "number", options: [values to offer] }]
+//   columns, for a file to be filled in: [{ kind: "text" | "date" | "number", options: [values to offer], note: shown when a cell is chosen }]
 // Xlsx.read(file): the first sheet, as rows of text. A date is the number Excel keeps, see Xlsx.day.
 const Xlsx = (() => {
   const bytes = text => new TextEncoder().encode(text);
@@ -34,7 +34,7 @@ const Xlsx = (() => {
   function cell(value, at, style = 0) {
     if (value === "" || value == null) return "";
     if (value.date) return `<c r="${at}" s="2"><v>${Date.parse(value.date) / 864e5 + 25569}</v></c>`;
-    if (typeof value === "number") return `<c r="${at}" s="${Number.isInteger(value) && Math.abs(value) < 1000 ? 0 : 3}"><v>${value}</v></c>`;
+    if (typeof value === "number") return `<c r="${at}" s="${style || (Number.isInteger(value) && Math.abs(value) < 1000 ? 0 : 3)}"><v>${value}</v></c>`;
     return `<c r="${at}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${safe(value)}</t></is></c>`;
   }
   const shown = value => value?.date ?? String(value ?? "");
@@ -49,7 +49,9 @@ const Xlsx = (() => {
     // The values to offer are kept in a second sheet
     const offered = columns.map((c, at) => ({ ...c, at })).filter(c => c.options?.length);
     const LISTS = "רשימות", styles = { date: 2, number: 3, text: 4 };
-    const checks = offered.map((c, i) => `<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="${column(c.at)}2:${column(c.at)}1000"><formula1>'${LISTS}'!$${column(i)}$2:$${column(i)}$${c.options.length + 1}</formula1></dataValidation>`).join("");
+    const checks = offered.map((c, i) => `<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="${column(c.at)}2:${column(c.at)}1000"><formula1>'${LISTS}'!$${column(i)}$2:$${column(i)}$${c.options.length + 1}</formula1></dataValidation>`).join("")
+      + columns.map((c, at) => (c.note ? `<dataValidation allowBlank="1" showInputMessage="1" promptTitle="${safe(head[at])}" prompt="${safe(c.note)}" sqref="${column(at)}1:${column(at)}1000"/>` : "")).join("");
+    const rules = offered.length + columns.filter(c => c.note).length;
     const deepest = Math.max(0, ...offered.map(c => c.options.length));
     const listLines = [offered.map(c => head[c.at]), ...Array.from({ length: deepest }, (_, r) => offered.map(c => c.options[r] ?? ""))];
     return zip({
@@ -60,7 +62,7 @@ const Xlsx = (() => {
       "xl/_rels/workbook.xml.rels": `${xml}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${office}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${office}/styles" Target="styles.xml"/>${offered.length ? `<Relationship Id="rId3" Type="${office}/worksheet" Target="worksheets/sheet2.xml"/>` : ""}</Relationships>`,
       // Cell styles: 0 plain, 1 head, 2 date, 3 number, 4 text (keeps leading zeros)
       "xl/styles.xml": `${xml}<styleSheet ${ns}><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17375E"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="4" applyNumberFormat="1"/><xf numFmtId="49" applyNumberFormat="1"/></cellXfs></styleSheet>`,
-      "xl/worksheets/sheet1.xml": `${xml}<worksheet ${ns}><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"${styles[columns[c]?.kind] ? ` style="${styles[columns[c].kind]}"` : ""}/>`).join("")}</cols><sheetData>${all.map((line, r) => `<row r="${r + 1}">${line.map((value, c) => cell(value, column(c) + (r + 1), r ? 0 : 1)).join("")}</row>`).join("")}</sheetData>${lines.length ? `<autoFilter ref="A1:${end}"/>` : ""}${checks ? `<dataValidations count="${offered.length}">${checks}</dataValidations>` : ""}</worksheet>`,
+      "xl/worksheets/sheet1.xml": `${xml}<worksheet ${ns}><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"${styles[columns[c]?.kind] ? ` style="${styles[columns[c].kind]}"` : ""}/>`).join("")}</cols><sheetData>${all.map((line, r) => `<row r="${r + 1}">${line.map((value, c) => cell(value, column(c) + (r + 1), r ? styles[columns[c]?.kind] ?? 0 : 1)).join("")}</row>`).join("")}</sheetData>${lines.length && !columns.length ? `<autoFilter ref="A1:${end}"/>` : ""}${checks ? `<dataValidations count="${rules}">${checks}</dataValidations>` : ""}</worksheet>`,
     });
   }
 

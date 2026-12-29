@@ -119,8 +119,8 @@ li { margin-bottom:6px; }
 [data-theme=gold] h2 { color:var(--pop); }
 
 .icon[hidden] { display:none; }
-#copy-to { width:min(420px,92vw); padding:18px 20px; border:1px solid var(--panel-line); border-radius:var(--radius); background:var(--menu); color:var(--ink); }
-#copy-to::backdrop { background:rgb(0 0 0 / .55); }
+#copy-to, #load-how { width:min(420px,92vw); padding:18px 20px; border:1px solid var(--panel-line); border-radius:var(--radius); background:var(--menu); color:var(--ink); }
+#copy-to::backdrop, #load-how::backdrop { background:rgb(0 0 0 / .55); }
 #copy-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:4px; max-height:40vh; overflow:auto; margin:10px 0; }
 #copy-list label { display:block; padding:6px 8px; border:1px solid var(--line); border-radius:min(var(--radius),6px); cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #copy-list label:has(:checked) { background:var(--chosen); }
@@ -133,4 +133,4 @@ td:not(.result) > .icon { display:none; position:absolute; inset-inline-start:2p
 td.filled > .icon { display:block; }
 td.filled > input:not([type=checkbox]), td.filled > textarea { padding-inline-start:27px; }
 td > .icon:hover, td > .icon:focus-visible { color:var(--pop); border-color:var(--pop); }
-#copy-title { margin-top:0; }
+#copy-title, #load-title { margin-top:0; }

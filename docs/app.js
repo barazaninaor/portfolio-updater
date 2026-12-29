@@ -223,11 +223,11 @@ function fillFrom(row, values) {
   const start = emptyRow(), filled = {};
   for (const field of FIELDS) {
     const { label } = field;
-    const untouched = row[label] === start[label] || row[label] === row.filled?.[label];
-    if (!untouched || field.kind === "source") continue;
+    if (field.kind === "source") continue;
     let value = values[label];
     // The system's list shows "ILS - Israeli New Shekel", the portfolio only "ILS"
     if (label === "מטבע" && value) value = lists[label]?.find(v => v.startsWith(value + " - "));
+    if (![start[label], row.filled?.[label], value].includes(row[label])) continue; // typed by the user
     if (value !== undefined) filled[label] = value;
     row[label] = value ?? start[label];
   }
@@ -312,14 +312,24 @@ function put(table, r, targets) {
 const plain = s => s.replace(/[*"״]/g, "").trim();
 const known = name => FIELDS.find(f => plain(f.label) === plain(name));
 
-// An empty Excel file with the columns now shown, and the system's lists to choose from.
-// Without the portfolio to copy: Excel cannot fill in its details, so that is done only in the table here.
+// An Excel file with the columns now shown, the rows already filled here, and the system's lists to choose from.
+// Excel cannot read the portfolio to copy, so its details come along only when it was filled here first.
+const waiting = () => rows.filter(row => used(row) && !row.state);
 function template() {
-  const shown = columns().filter(f => f.kind !== "source");
-  return Xlsx.make("תיקים חדשים", shown.map(f => f.label + (f.required ? " *" : "")), [], shown.map(f => ({
+  const shown = columns();
+  return Xlsx.make("תיקים חדשים", shown.map(f => f.label + (f.required ? " *" : "")), waiting().map(row => shown.map(f => excelValue(row, f))), shown.map(f => ({
     kind: f.kind === "date" ? "date" : f.number ? "number" : "text",
     options: f.kind === "check" ? ["כן", "לא"] : lists[f.label],
+    note: f.kind === "source" ? "מספר שנכתב כאן באקסל לא ממלא את פרטי התיק. כדי לראות אותם באקסל, ממלאים קודם \"העתקה מתיק\" באתר ומורידים את התבנית מחדש. בטעינה לאתר הפרטים החסרים מתמלאים." : "",
   })));
+}
+function excelValue(row, field) {
+  const value = row[field.label];
+  if (field.kind === "check") return value ? "כן" : "לא";
+  const text = value.trim(), number = Number(text.replaceAll(",", ""));
+  if (!text) return "";
+  if (field.kind === "date") return { date: text };
+  return field.number && !Number.isNaN(number) ? number : text;
 }
 function download(file, name) {
   const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: name });
@@ -328,8 +338,18 @@ function download(file, name) {
 }
 $("template").addEventListener("click", () => {
   download(template(), "תבנית תיקים חדשים.xlsx");
-  say("ממלאים שורה לכל תיק, שומרים, ולוחצים \"טעינת אקסל\"." + (Object.keys(lists).length ? "" : "\nהרשימות של המערכת עוד לא נטענו, ולכן אין בקובץ רשימות לבחירה."));
+  const count = waiting().length;
+  say((count ? `ירדו גם ${count} השורות שמילאתם כאן. ` : "") + "ממלאים שורה לכל תיק, שומרים, ולוחצים \"טעינת אקסל\"." + (Object.keys(lists).length ? "" : "\nהרשימות של המערכת עוד לא נטענו, ולכן אין בקובץ רשימות לבחירה."));
 });
+
+// Rows of the table that are not in the system yet: they may be the same ones that are in the file
+function askReplace(count) {
+  const box = $("load-how");
+  $("load-note").textContent = `בטבלה יש כבר ${count} שורות מלאות שעוד לא נוצרו. אם הן אלה שהורדתם לקובץ, בוחרים להחליף, כדי שלא יופיעו פעמיים.`;
+  box.returnValue = "";
+  box.showModal();
+  return new Promise(resolve => box.addEventListener("close", () => resolve(box.returnValue), { once: true }));
+}
 
 // Only fills the table. Nothing is sent to the system until the user presses create.
 async function loadExcel(file) {
@@ -351,7 +371,9 @@ async function loadExcel(file) {
     const value = line[c] ?? "";
     return targets[c].kind === "date" && /^\d+(\.\d+)?$/.test(value) && +value > 0 && +value < 2958466 ? Xlsx.day(+value) : value;
   }));
-  rows = rows.filter(row => used(row) || row.state); // after what is already in the table
+  const how = waiting().length ? await askReplace(waiting().length) : "add";
+  if (!how) return say("הקובץ לא נטען. הטבלה לא השתנתה.");
+  rows = rows.filter(row => row.state || (how === "add" && used(row))); // rows that were sent always stay
   const first = rows.length;
   const fields = places.map(c => targets[c]);
   for (const f of fields) setColumn(f, true);
@@ -501,16 +523,8 @@ function report() {
   const list = [...made.values()];
   const start = emptyRow();
   const fields = FIELDS.filter(f => f.required || f.kind === "source" || list.some(row => row[f.label] !== start[f.label]));
-  const cellOf = (row, field) => {
-    const value = row[field.label];
-    if (field.kind === "check") return value ? "כן" : "לא";
-    if (!value.trim()) return "";
-    if (field.kind === "date") return { date: value };
-    if (field.kind === "source") return value.trim(); // a code, not an amount
-    return field.number ? Number(value.replaceAll(",", "")) : value.trim();
-  };
   return Xlsx.make("תיקים שנפתחו", ["קוד תיק", "סטטוס", ...fields.map(f => f.label), "תאריך יצירה", "שעת יצירה", "הודעה"],
-    list.map(row => [row.number ?? "", row.number ? NAMES[row.state] : "נשמר, הקוד לא זוהה", ...fields.map(f => cellOf(row, f)),
+    list.map(row => [row.number ?? "", row.number ? NAMES[row.state] : "נשמר, הקוד לא זוהה", ...fields.map(f => excelValue(row, f)),
       { date: day(row.at) }, `${two(row.at.getHours())}:${two(row.at.getMinutes())}`, row.text ?? ""]));
 }
 $("report").addEventListener("click", () => {
