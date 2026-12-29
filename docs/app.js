@@ -53,6 +53,8 @@ function cell(row, r, field, c) {
   input.addEventListener("input", () => {
     row[field.label] = field.kind === "check" ? input.checked : input.value;
     input.removeAttribute("aria-invalid");
+    const copy = document.querySelector(`[data-copy="${r}"]`);
+    if (copy) copy.hidden = !used(row);
   });
   input.addEventListener("paste", e => paste(e, r, c));
   if (field.kind === "source") input.addEventListener("change", () => askSource(row));
@@ -96,7 +98,11 @@ function draw() {
   $("body").replaceChildren(...rows.map((row, r) => {
     const tr = document.createElement("tr");
     const num = Object.assign(document.createElement("th"), { className: "num", scope: "row", textContent: r + 1 + " " });
+    const copyTo = button("⇊", `העתקת שורה ${r + 1} לשורות אחרות`, () => openCopyTo(row));
+    copyTo.dataset.copy = r;
+    copyTo.hidden = !used(row);
     num.append(
+      copyTo,
       button("⧉", `שכפול שורה ${r + 1}`, () => { 
         const { state, number, text, ...copy } = row;
         rows.splice(r + 1, 0, { ...copy, id: crypto.randomUUID() });
@@ -123,6 +129,60 @@ function draw() {
   }));
   if (!left.length) $("menu").textContent = "כל השדות נוספו.";
 }
+
+// "2, 5-8" -> [2, 5, 6, 7, 8], or null when it is not a list of row numbers
+const MOST = 200;
+function rowNumbers(text) {
+  const found = new Set();
+  for (const part of text.split(/[\s,;]+(?![-–]|$)/).map(p => p.replace(/\s/g, "")).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:[-–](\d+))?,?$/);
+    if (!m) return null;
+    const [from, to] = [+m[1], +(m[2] ?? m[1])].sort((a, b) => a - b);
+    if (from < 1 || to > MOST) return null;
+    for (let n = from; n <= to; n++) found.add(n);
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+let copied = null; // the row now being copied
+function openCopyTo(row) {
+  copied = row;
+  const at = rows.indexOf(row);
+  $("copy-title").textContent = `העתקת שורה ${at + 1}`;
+  $("copy-text").value = "";
+  $("copy-error").textContent = "";
+  $("copy-list").replaceChildren(...rows.flatMap((other, i) => {
+    if (other === row || other.state) return []; // a row that was sent is not touched
+    const label = document.createElement("label");
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", value: i + 1 });
+    const name = other["שם התיק"].trim() || other["לקוח"].trim();
+    label.append(box, ` ${i + 1}` + (used(other) ? ` (${name || "מלאה"})` : ""));
+    return [label];
+  }));
+  if (!$("copy-list").children.length) $("copy-list").textContent = "אין שורות אחרות. אפשר להקליד מספר, והשורה תתווסף.";
+  $("copy-to").showModal();
+}
+$("copy-cancel").addEventListener("click", () => $("copy-to").close());
+$("copy-to").addEventListener("submit", e => {
+  e.preventDefault();
+  const error = text => { $("copy-error").textContent = text; };
+  const at = rows.indexOf(copied) + 1;
+  const typed = rowNumbers($("copy-text").value);
+  if (!typed) return error(`צריך לכתוב מספרי שורות מ-1 עד ${MOST}, למשל 2, 5-8.`);
+  const chosen = [...$("copy-list").querySelectorAll("input:checked")].map(box => +box.value);
+  const targets = [...new Set([...chosen, ...typed])].filter(n => n !== at).sort((a, b) => a - b);
+  if (!targets.length) return error("צריך לסמן שורה או להקליד מספר.");
+  const sent = targets.filter(n => rows[n - 1]?.state);
+  if (sent.length) return error(`אי אפשר להעתיק לשורות שכבר נשלחו: ${sent.join(", ")}.`);
+  const full = targets.filter(n => rows[n - 1] && used(rows[n - 1]));
+  if (full.length && !confirm(`השורות ${full.join(", ")} כבר מלאות. להחליף את מה שיש בהן?`)) return;
+  const { state, number, text, id, ...details } = copied;
+  while (rows.length < targets.at(-1)) rows.push(emptyRow());
+  for (const n of targets) rows[n - 1] = { ...emptyRow(), ...details };
+  $("copy-to").close();
+  draw();
+  say(`שורה ${at} הועתקה לשורות ${targets.join(", ")}. כדאי לשנות בהן את שם התיק לפני היצירה.`);
+});
 
 // Asks the extension for the general details of the portfolio to copy
 function askSource(row) {

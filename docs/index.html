@@ -7,9 +7,9 @@
 <title>Bulk Portfolio</title>
 <link rel="icon" href="data:,">
 <!-- Raise v on every change, so browsers do not mix old and new files -->
-<script src="update.js?v=13"></script>
-<script src="theme.js?v=13"></script>
-<link rel="stylesheet" href="style.css?v=13">
+<script src="update.js?v=14"></script>
+<script src="theme.js?v=14"></script>
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
 <main>
@@ -36,6 +36,16 @@
           <button type="button" id="load">טעינת לקוחות ורשימות</button>
         </div>
         <div id="lists" hidden></div>
+        <dialog id="copy-to" aria-labelledby="copy-title">
+          <form>
+            <h2 id="copy-title"></h2>
+            <p class="note">כל מה שמולא בשורה יועתק. לאילו שורות?</p>
+            <div id="copy-list"></div>
+            <label class="type">או להקליד: <input id="copy-text" dir="ltr" autocomplete="off" placeholder="2, 5-8"></label>
+            <p id="copy-error" class="warn" role="alert"></p>
+            <div class="row"><button class="primary">העתקה</button><button type="button" id="copy-cancel">ביטול</button></div>
+          </form>
+        </dialog>
         <div id="status" class="msg" role="status"></div>
       </section>
       <section>
@@ -77,9 +87,9 @@
     </aside>
   </div>
 </main>
-<script src="version.js?v=13"></script>
-<script src="logo.js?v=13"></script>
-<script src="fields.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="version.js?v=14"></script>
+<script src="logo.js?v=14"></script>
+<script src="fields.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
