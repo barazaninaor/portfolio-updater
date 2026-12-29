@@ -7,9 +7,9 @@
 <title>Bulk Portfolio</title>
 <link rel="icon" href="data:,">
 <!-- Raise v on every change, so browsers do not mix old and new files -->
-<script src="update.js?v=17"></script>
-<script src="theme.js?v=17"></script>
-<link rel="stylesheet" href="style.css?v=17">
+<script src="update.js?v=18"></script>
+<script src="theme.js?v=18"></script>
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <main>
@@ -24,11 +24,14 @@
     <div class="work">
       <section>
         <h2>תיקים חדשים</h2>
-        <p class="note">כל שורה היא תיק. שדות עם * הם חובה. אפשר להדביק כמה שורות ישר מאקסל.<br>כשכותבים מספר ב"העתקה מתיק" ועוברים לשדה הבא, הפרטים הכלליים של התיק ההוא מתמלאים בשורה. נשאר למלא לקוח, שם תיק ותאריך פתיחה. פרטי בנק, סכומים, מזהים והערות שנשארו ריקים יימחקו מההעתק.<br>השוויים של התיק המקורי נמחקים מההעתק. אם מילאתם השקעה ראשונית, נשארת שורה אחת עם הסכום הזה בתאריך הפתיחה, בשווי תיק יומי ובשווי נכס יומי.</p>
+        <p class="note">כל שורה היא תיק. שדות עם * הם חובה. אפשר להדביק כמה שורות ישר מאקסל, או להוריד תבנית אקסל עם העמודות שמוצגות כאן, למלא ולטעון בחזרה.<br>כשכותבים מספר ב"העתקה מתיק" ועוברים לשדה הבא, הפרטים הכלליים של התיק ההוא מתמלאים בשורה. נשאר למלא לקוח, שם תיק ותאריך פתיחה. פרטי בנק, סכומים, מזהים והערות שנשארו ריקים יימחקו מההעתק.<br>השוויים של התיק המקורי נמחקים מההעתק. אם מילאתם השקעה ראשונית, נשארת שורה אחת עם הסכום הזה בתאריך הפתיחה, בשווי תיק יומי ובשווי נכס יומי.</p>
         <div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
         <div class="row">
           <button type="button" id="add">+ שורה</button>
           <button type="button" id="add5">+ 5 שורות</button>
+          <button type="button" id="template">הורדת תבנית אקסל</button>
+          <button type="button" id="excel">טעינת אקסל</button>
+          <input type="file" id="excel-file" accept=".xlsx" hidden>
           <button type="button" id="clear">ניקוי הטבלה</button>
         </div>
         <div class="row">
@@ -40,11 +43,11 @@
         <dialog id="copy-to" aria-labelledby="copy-title">
           <form>
             <h2 id="copy-title"></h2>
-            <p class="note">כל מה שמולא בשורה יועתק. לאילו שורות?</p>
+            <p class="note" id="copy-note"></p>
             <div id="copy-list"></div>
             <label class="type">או להקליד: <input id="copy-text" dir="ltr" autocomplete="off" placeholder="2, 5-8"></label>
             <p id="copy-error" class="warn" role="alert"></p>
-            <div class="row"><button class="primary">העתקה</button><button type="button" id="copy-cancel">ביטול</button></div>
+            <div class="row"><button class="primary">העתקה</button><button type="button" id="copy-all">סימון הכל</button><button type="button" id="copy-cancel">ביטול</button></div>
           </form>
         </dialog>
         <div id="status" class="msg" role="status"></div>
@@ -88,10 +91,10 @@
     </aside>
   </div>
 </main>
-<script src="version.js?v=17"></script>
-<script src="logo.js?v=17"></script>
-<script src="fields.js?v=17"></script>
-<script src="xlsx.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="version.js?v=18"></script>
+<script src="logo.js?v=18"></script>
+<script src="fields.js?v=18"></script>
+<script src="xlsx.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

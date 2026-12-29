@@ -56,10 +56,15 @@ function cell(row, r, field, c) {
     input.removeAttribute("aria-invalid");
     const copy = document.querySelector(`[data-copy="${r}"]`);
     if (copy) copy.hidden = !used(row);
+    mark();
   });
   input.addEventListener("paste", e => paste(e, r, c));
   if (field.kind === "source") input.addEventListener("change", () => askSource(row));
-  td.append(input);
+  // On every value: copies only it, to the rows the user chooses
+  const copyValue = button("⇊", `העתקת "${field.label}" משורה ${r + 1} לשורות אחרות`, () => openCopyTo(row, field));
+  const mark = () => td.classList.toggle("filled", field.kind === "check" || Boolean(row[field.label].trim()));
+  mark();
+  td.append(input, copyValue);
   return td;
 }
 
@@ -145,29 +150,38 @@ function rowNumbers(text) {
   return [...found].sort((a, b) => a - b);
 }
 
-let copied = null; // the row now being copied
-function openCopyTo(row) {
-  copied = row;
+let copied = null; // { row, field }: what is now being copied. Without a field, the whole row.
+const shownValue = (row, field) => (field.kind === "check" ? (row[field.label] ? "כן" : "לא") : row[field.label].trim());
+function openCopyTo(row, field) {
+  copied = { row, field };
   const at = rows.indexOf(row);
-  $("copy-title").textContent = `העתקת שורה ${at + 1}`;
+  $("copy-title").textContent = field ? `העתקת ${field.label}` : `העתקת שורה ${at + 1}`;
+  $("copy-note").textContent = field ? `"${shownValue(row, field)}" משורה ${at + 1}. לאילו שורות להעתיק?` : "כל מה שמולא בשורה יועתק. לאילו שורות?";
   $("copy-text").value = "";
   $("copy-error").textContent = "";
   $("copy-list").replaceChildren(...rows.flatMap((other, i) => {
     if (other === row || other.state) return []; // a row that was sent is not touched
     const label = document.createElement("label");
     const box = Object.assign(document.createElement("input"), { type: "checkbox", value: i + 1 });
-    const name = other["שם התיק"].trim() || other["לקוח"].trim();
-    label.append(box, ` ${i + 1}` + (used(other) ? ` (${name || "מלאה"})` : ""));
+    const name = field ? shownValue(other, field) : used(other) && (other["שם התיק"].trim() || other["לקוח"].trim() || "מלאה");
+    label.append(box, ` ${i + 1}` + (name ? ` (${name})` : ""));
+    label.title = name || "";
     return [label];
   }));
   if (!$("copy-list").children.length) $("copy-list").textContent = "אין שורות אחרות. אפשר להקליד מספר, והשורה תתווסף.";
+  $("copy-all").hidden = $("copy-list").querySelectorAll("input").length < 2;
   $("copy-to").showModal();
 }
+$("copy-all").addEventListener("click", () => {
+  const boxes = [...$("copy-list").querySelectorAll("input")], on = boxes.some(box => !box.checked);
+  for (const box of boxes) box.checked = on;
+});
 $("copy-cancel").addEventListener("click", () => $("copy-to").close());
 $("copy-to").addEventListener("submit", e => {
   e.preventDefault();
   const error = text => { $("copy-error").textContent = text; };
-  const at = rows.indexOf(copied) + 1;
+  const { row: from, field } = copied;
+  const at = rows.indexOf(from) + 1;
   const typed = rowNumbers($("copy-text").value);
   if (!typed) return error(`צריך לכתוב מספרי שורות מ-1 עד ${MOST}, למשל 2, 5-8.`);
   const chosen = [...$("copy-list").querySelectorAll("input:checked")].map(box => +box.value);
@@ -175,10 +189,19 @@ $("copy-to").addEventListener("submit", e => {
   if (!targets.length) return error("צריך לסמן שורה או להקליד מספר.");
   const sent = targets.filter(n => rows[n - 1]?.state);
   if (sent.length) return error(`אי אפשר להעתיק לשורות שכבר נשלחו: ${sent.join(", ")}.`);
-  const full = targets.filter(n => rows[n - 1] && used(rows[n - 1]));
-  if (full.length && !confirm(`השורות ${full.join(", ")} כבר מלאות. להחליף את מה שיש בהן?`)) return;
-  const { state, number, text, id, ...details } = copied;
+  const full = targets.map(n => rows[n - 1]).filter(row => row && (!field ? used(row)
+    : field.kind !== "check" && row[field.label].trim() && row[field.label] !== from[field.label])).map(row => rows.indexOf(row) + 1);
+  if (full.length && !confirm(field ? `ב"${field.label}" כבר יש ערך אחר בשורות ${full.join(", ")}. להחליף אותו?`
+    : `השורות ${full.join(", ")} כבר מלאות. להחליף את מה שיש בהן?`)) return;
   while (rows.length < targets.at(-1)) rows.push(emptyRow());
+  if (field) {
+    for (const n of targets) rows[n - 1][field.label] = from[field.label];
+    $("copy-to").close();
+    draw();
+    if (field.kind === "source") for (const n of targets) askSource(rows[n - 1], true);
+    return say(`"${field.label}" הועתק משורה ${at} לשורות ${targets.join(", ")}.`);
+  }
+  const { state, number, text, id, ...details } = from;
   for (const n of targets) rows[n - 1] = { ...emptyRow(), ...details };
   $("copy-to").close();
   draw();
@@ -186,12 +209,13 @@ $("copy-to").addEventListener("submit", e => {
 });
 
 // Asks the extension for the general details of the portfolio to copy
-function askSource(row) {
+function askSource(row, quiet = false) {
   const code = row[SOURCE].trim();
   if (row.state || !extension || (code && !/^\d+$/.test(code)) || code === (row.from ?? "")) return;
   row.from = code;
+  row.quiet = quiet; // many rows at once: no message for each
   if (!code) return fillFrom(row, {});
-  say(`קוראים את הפרטים של תיק ${code}…`);
+  if (!quiet) say(`קוראים את הפרטים של תיק ${code}…`);
   post({ type: "source", id: row.id, code });
 }
 // row.filled: what came from the other portfolio. Anything typed by the user is left as it is.
@@ -249,8 +273,6 @@ function paste(e, r, c) {
   if (!text.includes("\t") && (!text.trim().includes("\n") || field.kind === "long") && field.kind !== "date") return;
   e.preventDefault();
   const table = cells(text);
-  const plain = s => s.replace(/[*"״]/g, "").trim();
-  const known = name => FIELDS.find(f => plain(f.label) === plain(name));
   // Pasted together with its header row: go by the names, in any order
   const header = table[0].length > 1 && table[0].every(name => !name.trim() || known(name));
   let targets = columns().slice(c);
@@ -258,7 +280,16 @@ function paste(e, r, c) {
     targets = table.shift().map(known);
     for (const f of targets) if (f) setColumn(f, true);
   }
-  const bad = [];
+  const bad = put(table, r, targets);
+  draw();
+  document.querySelector(`[data-at="${r},${c}"]`)?.focus();
+  say(bad.join("\n"), true);
+  table.forEach((line, i) => askSource(rows[r + i], table.length > 1));
+}
+
+// Puts lines of text in the table from row r on. targets: the field of each column. Returns what did not fit.
+function put(table, r, targets) {
+  const bad = [], start = emptyRow();
   let extra = false;
   table.forEach((line, i) => {
     const row = rows[r + i] ??= emptyRow();
@@ -266,7 +297,7 @@ function paste(e, r, c) {
     line.forEach((raw, j) => {
       const target = targets[j], value = raw.trim();
       if (!target) { if (value) extra = true; return; }
-      if (target.kind === "check") row[target.label] = /^(כן|true|1|v|✓)$/i.test(value);
+      if (target.kind === "check") row[target.label] = value ? /^(כן|true|1|v|✓)$/i.test(value) : start[target.label];
       else if (target.kind === "date") {
         const date = value ? readDate(value) : "";
         if (date === null) bad.push(`שורה ${r + i + 1}, ${target.label}: "${value}" לא זוהה כתאריך`);
@@ -275,11 +306,67 @@ function paste(e, r, c) {
     });
   });
   if (extra) bad.push("היו בהדבקה יותר עמודות מאשר בטבלה, והעודפות לא נכנסו.");
-  draw();
-  document.querySelector(`[data-at="${r},${c}"]`)?.focus();
-  say(bad.join("\n"), true);
-  table.forEach((line, i) => askSource(rows[r + i]));
+  return bad;
 }
+
+const plain = s => s.replace(/[*"״]/g, "").trim();
+const known = name => FIELDS.find(f => plain(f.label) === plain(name));
+
+// An empty Excel file with the columns now shown, and the system's lists to choose from
+function template() {
+  const shown = columns();
+  return Xlsx.make("תיקים חדשים", shown.map(f => f.label + (f.required ? " *" : "")), [], shown.map(f => ({
+    kind: f.kind === "date" ? "date" : f.number ? "number" : "text",
+    options: f.kind === "check" ? ["כן", "לא"] : lists[f.label],
+  })));
+}
+function download(file, name) {
+  const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+$("template").addEventListener("click", () => {
+  download(template(), "תבנית תיקים חדשים.xlsx");
+  say("ממלאים שורה לכל תיק, שומרים, ולוחצים \"טעינת אקסל\"." + (Object.keys(lists).length ? "" : "\nהרשימות של המערכת עוד לא נטענו, ולכן אין בקובץ רשימות לבחירה."));
+});
+
+// Only fills the table. Nothing is sent to the system until the user presses create.
+async function loadExcel(file) {
+  let table;
+  try { table = await Xlsx.read(file); } catch (e) { console.warn(e); return say("הקובץ לא נקרא. צריך קובץ אקסל מסוג xlsx, בלי סיסמה.", true); }
+  const at = table.findIndex(line => line.filter(name => known(name)).length > 1);
+  if (at < 0) return say("לא נמצאה בקובץ שורת כותרות כמו בתבנית. היא צריכה להיות בגיליון הראשון.", true);
+  const head = table[at], code = head.findIndex(name => plain(name) === "קוד תיק");
+  const full = table.slice(at + 1).filter(line => line.some(value => value.trim()));
+  const fresh = code < 0 ? full : full.filter(line => !line[code]?.trim()); // lines of the report are portfolios that already exist
+  if (!fresh.length) return say(full.length ? "כל השורות בקובץ הן תיקים שכבר נוצרו, ולכן לא נטענו." : "אין בקובץ שורות מלאות.", true);
+  if (fresh.length > MOST) return say(`יש בקובץ ${fresh.length} שורות. אפשר לטעון עד ${MOST} בכל פעם.`, true);
+  // Columns the site does not know are skipped, and named below
+  const seen = new Set();
+  const targets = head.map(name => { const f = known(name); if (!f || seen.has(f)) return null; seen.add(f); return f; });
+  const skipped = head.filter((name, c) => name.trim() && !targets[c] && c !== code && fresh.some(line => line[c]?.trim()));
+  const places = targets.map((f, c) => (f ? c : -1)).filter(c => c >= 0);
+  const lines = fresh.map(line => places.map(c => {
+    const value = line[c] ?? "";
+    return targets[c].kind === "date" && /^\d+(\.\d+)?$/.test(value) && +value > 0 && +value < 2958466 ? Xlsx.day(+value) : value;
+  }));
+  rows = rows.filter(row => used(row) || row.state); // after what is already in the table
+  const first = rows.length;
+  const fields = places.map(c => targets[c]);
+  for (const f of fields) setColumn(f, true);
+  const bad = put(lines, first, fields);
+  if (skipped.length) bad.push(`עמודות שלא מוכרות ולא נטענו: ${skipped.join(", ")}.`);
+  if (fresh.length < full.length) bad.push(`${full.length - fresh.length} שורות עם קוד תיק כבר קיימות במערכת ולא נטענו.`);
+  draw();
+  for (const row of rows.slice(first)) askSource(row, true);
+  say([`נטענו ${fresh.length} שורות. כדאי לעבור עליהן ואז ללחוץ "יצירה במערכת".`, ...bad.slice(0, 8)].join("\n"), bad.length > 0);
+}
+$("excel").addEventListener("click", () => $("excel-file").click());
+$("excel-file").addEventListener("change", async e => {
+  const [file] = e.target.files;
+  if (file) await loadExcel(file);
+  e.target.value = ""; // so the same file can be chosen again after a change
+});
 
 const same = text => text.replace(/["'״׳“”’]/g, "").replace(/\s+/g, " ").trim().toLowerCase(); // as in fill.js
 
@@ -426,9 +513,7 @@ function report() {
       { date: day(row.at) }, `${two(row.at.getHours())}:${two(row.at.getMinutes())}`, row.text ?? ""]));
 }
 $("report").addEventListener("click", () => {
-  const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(report()), download: `תיקים שנפתחו ${day(new Date())}.xlsx` });
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  download(report(), `תיקים שנפתחו ${day(new Date())}.xlsx`);
 });
 
 window.addEventListener("message", e => {
@@ -451,7 +536,7 @@ window.addEventListener("message", e => {
     if (!row || row.state || row[SOURCE].trim() !== e.data.code) return;
     if (e.data.error) { delete row.from; return say(`שורה ${rows.indexOf(row) + 1}: ${e.data.error}`, true); }
     fillFrom(row, e.data.values);
-    say(`הפרטים הכלליים של תיק ${e.data.code} מולאו בשורה ${rows.indexOf(row) + 1}. נשאר למלא לקוח, שם תיק, תאריך פתיחה והשקעה ראשונית.`);
+    if (!row.quiet) say(`הפרטים הכלליים של תיק ${e.data.code} מולאו בשורה ${rows.indexOf(row) + 1}. נשאר למלא לקוח, שם תיק, תאריך פתיחה והשקעה ראשונית.`);
   }
   if (e.data.type === "message") say(e.data.text, Boolean(e.data.bad));
   if (e.data.type === "row") {

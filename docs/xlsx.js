@@ -1,6 +1,8 @@
 "use strict";
-// Makes a small Excel file in the browser, so nothing is sent anywhere.
-// Xlsx.make(name, head, lines): a cell is text, a number, or { date: "yyyy-mm-dd" }. Returns a Blob.
+// Makes and reads small Excel files in the browser, so nothing is sent anywhere.
+// Xlsx.make(name, head, lines, columns): a cell is text, a number, or { date: "yyyy-mm-dd" }. Returns a Blob.
+//   columns, for a file to be filled in: [{ kind: "text" | "date" | "number", options: [values to offer] }]
+// Xlsx.read(file): the first sheet, as rows of text. A date is the number Excel keeps, see Xlsx.day.
 const Xlsx = (() => {
   const bytes = text => new TextEncoder().encode(text);
   // eslint-disable-next-line no-control-regex
@@ -37,22 +39,72 @@ const Xlsx = (() => {
   }
   const shown = value => value?.date ?? String(value ?? "");
 
-  function make(name, head, lines) {
+  function make(name, head, lines, columns = []) {
     const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
     const office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", pack = "http://schemas.openxmlformats.org/package/2006";
     const kind = "application/vnd.openxmlformats-officedocument.spreadsheetml.";
     const all = [head, ...lines];
     const widths = head.map((_, c) => Math.min(45, Math.max(10, ...all.map(line => shown(line[c]).length + 3))));
     const end = column(head.length - 1) + all.length;
+    // The values to offer are kept in a second sheet
+    const offered = columns.map((c, at) => ({ ...c, at })).filter(c => c.options?.length);
+    const LISTS = "רשימות", styles = { date: 2, number: 3, text: 4 };
+    const checks = offered.map((c, i) => `<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="${column(c.at)}2:${column(c.at)}1000"><formula1>'${LISTS}'!$${column(i)}$2:$${column(i)}$${c.options.length + 1}</formula1></dataValidation>`).join("");
+    const deepest = Math.max(0, ...offered.map(c => c.options.length));
+    const listLines = [offered.map(c => head[c.at]), ...Array.from({ length: deepest }, (_, r) => offered.map(c => c.options[r] ?? ""))];
     return zip({
-      "[Content_Types].xml": `${xml}<Types xmlns="${pack}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${kind}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${kind}worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${kind}styles+xml"/></Types>`,
+      ...(offered.length && { "xl/worksheets/sheet2.xml": `${xml}<worksheet ${ns}><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><cols><col min="1" max="${offered.length}" width="32" customWidth="1"/></cols><sheetData>${listLines.map((line, r) => `<row r="${r + 1}">${line.map((value, c) => cell(value, column(c) + (r + 1), r ? 0 : 1)).join("")}</row>`).join("")}</sheetData></worksheet>` }),
+      "[Content_Types].xml": `${xml}<Types xmlns="${pack}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${kind}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${kind}worksheet+xml"/>${offered.length ? `<Override PartName="/xl/worksheets/sheet2.xml" ContentType="${kind}worksheet+xml"/>` : ""}<Override PartName="/xl/styles.xml" ContentType="${kind}styles+xml"/></Types>`,
       "_rels/.rels": `${xml}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${office}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-      "xl/workbook.xml": `${xml}<workbook ${ns} xmlns:r="${office}"><sheets><sheet name="${safe(name)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-      "xl/_rels/workbook.xml.rels": `${xml}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${office}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${office}/styles" Target="styles.xml"/></Relationships>`,
-      // Cell styles: 0 plain, 1 head, 2 date, 3 number
-      "xl/styles.xml": `${xml}<styleSheet ${ns}><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17375E"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="4" applyNumberFormat="1"/></cellXfs></styleSheet>`,
-      "xl/worksheets/sheet1.xml": `${xml}<worksheet ${ns}><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${all.map((line, r) => `<row r="${r + 1}">${line.map((value, c) => cell(value, column(c) + (r + 1), r ? 0 : 1)).join("")}</row>`).join("")}</sheetData><autoFilter ref="A1:${end}"/></worksheet>`,
+      "xl/workbook.xml": `${xml}<workbook ${ns} xmlns:r="${office}"><sheets><sheet name="${safe(name)}" sheetId="1" r:id="rId1"/>${offered.length ? `<sheet name="${LISTS}" sheetId="2" r:id="rId3"/>` : ""}</sheets></workbook>`,
+      "xl/_rels/workbook.xml.rels": `${xml}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${office}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${office}/styles" Target="styles.xml"/>${offered.length ? `<Relationship Id="rId3" Type="${office}/worksheet" Target="worksheets/sheet2.xml"/>` : ""}</Relationships>`,
+      // Cell styles: 0 plain, 1 head, 2 date, 3 number, 4 text (keeps leading zeros)
+      "xl/styles.xml": `${xml}<styleSheet ${ns}><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17375E"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="4" applyNumberFormat="1"/><xf numFmtId="49" applyNumberFormat="1"/></cellXfs></styleSheet>`,
+      "xl/worksheets/sheet1.xml": `${xml}<worksheet ${ns}><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"${styles[columns[c]?.kind] ? ` style="${styles[columns[c].kind]}"` : ""}/>`).join("")}</cols><sheetData>${all.map((line, r) => `<row r="${r + 1}">${line.map((value, c) => cell(value, column(c) + (r + 1), r ? 0 : 1)).join("")}</row>`).join("")}</sheetData>${lines.length ? `<autoFilter ref="A1:${end}"/>` : ""}${checks ? `<dataValidations count="${offered.length}">${checks}</dataValidations>` : ""}</worksheet>`,
     });
   }
-  return { make };
+
+  async function unzip(file) {
+    const data = new Uint8Array(await file.arrayBuffer()), view = new DataView(data.buffer);
+    let end = data.length - 22;
+    while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+    if (end < 0) throw new Error("Not an xlsx file");
+    const found = {};
+    for (let n = view.getUint16(end + 10, true), at = view.getUint32(end + 16, true); n > 0; n--) {
+      const [size, name, extra, note] = [view.getUint32(at + 20, true), ...[28, 30, 32].map(i => view.getUint16(at + i, true))];
+      const start = view.getUint32(at + 42, true), packed = view.getUint16(at + 10, true);
+      const from = start + 30 + view.getUint16(start + 26, true) + view.getUint16(start + 28, true);
+      found[new TextDecoder().decode(data.subarray(at + 46, at + 46 + name))] = async () => {
+        const part = new Blob([data.subarray(from, from + size)]);
+        return packed ? new Response(part.stream().pipeThrough(new DecompressionStream("deflate-raw"))).text() : part.text();
+      };
+      at += 46 + name + extra + note;
+    }
+    return found;
+  }
+
+  async function read(file) {
+    const files = await unzip(file);
+    const open = async path => new DOMParser().parseFromString(await files[path](), "application/xml");
+    const tags = (node, name) => [...node.getElementsByTagNameNS("*", name)];
+    const book = await open("xl/workbook.xml");
+    const id = [...tags(book, "sheet")[0].attributes].find(a => a.localName === "id" && a.prefix).value;
+    const target = tags(await open("xl/_rels/workbook.xml.rels"), "Relationship").find(r => r.getAttribute("Id") === id).getAttribute("Target");
+    const texts = node => tags(node, "t").filter(t => t.parentNode.localName !== "rPh").map(t => t.textContent).join("");
+    const shared = files["xl/sharedStrings.xml"] ? tags(await open("xl/sharedStrings.xml"), "si").map(texts) : [];
+    const sheet = await open(target.startsWith("/") ? target.slice(1) : "xl/" + target);
+    return tags(sheet, "row").map(row => {
+      const line = [];
+      for (const c of tags(row, "c")) {
+        const letters = c.getAttribute("r")?.match(/^[A-Z]+/)?.[0];
+        const at = letters ? [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : line.length;
+        const type = c.getAttribute("t"), v = tags(c, "v")[0]?.textContent ?? "";
+        line[at] = type === "inlineStr" ? texts(c) : type === "s" ? shared[+v] ?? "" : type === "b" ? (v === "1" ? "כן" : "לא")
+          : type === "e" ? "" : type === "str" || v === "" ? v : String(Number(v));
+      }
+      return Array.from(line, value => value ?? "");
+    });
+  }
+  const day = serial => new Date(Math.floor(serial - 25569) * 864e5).toISOString().slice(0, 10);
+  return { make, read, day };
 })();
