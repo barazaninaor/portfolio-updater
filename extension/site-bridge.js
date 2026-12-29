@@ -7,12 +7,12 @@
   window.addEventListener("message", async e => {
     if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "site") return;
     if (e.data.type === "hello") {
-      post({ type: "ready", version: chrome.runtime.getManifest().version, manage: true });
+      post({ type: "ready", version: chrome.runtime.getManifest().version, manage: true, reload: true });
       const { systemLists: lists } = await chrome.storage.local.get("systemLists");
       chrome.storage.local.remove("lists"); // versions before 0.3.1 mixed up some of the lists
       if (lists) post({ type: "lists", lists, stored: true });
     }
-    if (e.data.type === "manage") chrome.runtime.sendMessage({ type: "manage" }).catch(() => {});
+    if (["manage", "reload"].includes(e.data.type)) chrome.runtime.sendMessage({ type: e.data.type }).catch(() => {});
     if (!["fill", "lists"].includes(e.data.type)) return;
     let error;
     try { error = await chrome.runtime.sendMessage({ type: e.data.type, rows: e.data.rows, fields: e.data.fields }); }

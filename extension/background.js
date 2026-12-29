@@ -70,6 +70,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!sender.tab) return false;
   // A site cannot link to this page, an extension can open it
   if (message.type === "manage" && sender.url?.startsWith(SITE)) chrome.tabs.create({ url: "chrome://extensions/?id=" + chrome.runtime.id });
+  // Reads the extension's files again from its folder. Not while a portfolio is being made.
+  if (message.type === "reload" && sender.url?.startsWith(SITE)) {
+    chrome.storage.session.get(null).then(jobs => { if (!Object.keys(jobs).length) chrome.runtime.reload(); });
+  }
   if (message.type === "fill" || message.type === "lists") {
     if (!sender.url?.startsWith(SITE)) return false;
     const jobs = message.type === "fill" ? message.rows.map(row => ({ row })) : [{ fields: message.fields }];

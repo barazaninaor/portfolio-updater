@@ -241,7 +241,7 @@ $("fill").addEventListener("click", () => {
 });
 
 // Versions before 0.3.0 do not tell their number
-function showExtension(version = "0", canManage = false) {
+function showExtension(version = "0", canManage = false, canReload = false) {
   const parts = text => text.split(".").map(Number);
   const mine = parts(version), at = parts(LATEST).findIndex((n, i) => n !== (mine[i] ?? 0));
   const old = at >= 0 && (mine[at] ?? 0) < parts(LATEST)[at];
@@ -249,10 +249,18 @@ function showExtension(version = "0", canManage = false) {
     : old ? `יש גרסה חדשה לתוסף, ${LATEST}. צריך לעדכן לפי השלבים כאן.` : `התוסף מחובר ומעודכן, גרסה ${version}.`;
   $("extension-state").className = !extension || old ? "msg warn" : "note";
   $("manage").hidden = !canManage;
+  $("reload").hidden = !canReload;
   $("how-update").hidden = !extension;
   $("how-update").open = extension && old;
   $("how-install").open = !extension;
 }
+$("reload").addEventListener("click", () => {
+  if (rows.some(row => row.state === "working")) return say("יש תיקים בטיפול. מרעננים את התוסף אחרי שהם מסתיימים.", true);
+  if (rows.some(used) && !confirm("הדף ייטען מחדש והטבלה תתנקה. להמשיך?")) return;
+  rows = [];
+  post({ type: "reload" });
+  setTimeout(() => location.reload(), 2000);
+});
 $("manage").addEventListener("click", () => post({ type: "manage" }));
 setTimeout(() => { if (!extension) showExtension(); }, 1500);
 
@@ -289,7 +297,7 @@ function summarize() {
 
 window.addEventListener("message", e => {
   if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "extension") return;
-  if (e.data.type === "ready") { extension = true; showExtension(e.data.version, e.data.manage); }
+  if (e.data.type === "ready") { extension = true; showExtension(e.data.version, e.data.manage, e.data.reload); }
   if (e.data.type === "lists") {
     lists = { ...e.data.lists };
     $("lists").replaceChildren(...Object.entries(lists).map(([label, values]) => {
